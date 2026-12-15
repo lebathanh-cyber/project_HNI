@@ -1,5 +1,5 @@
 (function () {
-  const APPS_SCRIPT_WEB_APP_URL = "https://script.google.com/a/macros/kiotviet.com/s/AKfycby9q-etqZ7GTQkHl_Wb4917mLschbSA011Rc4kg3dcb_z_udAuj6eDfJYifxlgQH8eE3A/exec";
+  const APPS_SCRIPT_WEB_APP_URL = "https://script.google.com/macros/s/AKfycb.../exec";
   const STORAGE_SPLIT_KEY = "hni_split_left_width_px_v1";
 
   let metaState = null;
@@ -473,8 +473,22 @@
       tbody.innerHTML = allShiftRows.map(r => {
         const badges = (Array.isArray(r.shiftItems) ? r.shiftItems : [])
           .map(item => {
-            const cls = "shift-badge shift-" + escapeHtml(item.type || "hcs");
-            return '<span class="' + cls + '">' + escapeHtml(item.text) + "</span>";
+            const rawText = String(item && item.text ? item.text : "").trim();
+            const upperText = rawText.toUpperCase();
+            let shiftType = String(item && item.type ? item.type : "hcs").toLowerCase();
+
+            if (
+              shiftType === "p" ||
+              upperText === "P" ||
+              /^P(\b|[\s(\-\/])/.test(upperText) ||
+              upperText === "PHÉP" ||
+              upperText === "PHEP"
+            ) {
+              shiftType = "p";
+            }
+
+            const cls = "shift-badge shift-" + escapeHtml(shiftType);
+            return '<span class="' + cls + '">' + escapeHtml(rawText) + "</span>";
           })
           .join("");
 
