@@ -11,9 +11,11 @@
 
   // --- Gọi API Apps Script qua JSONP (tương thích Vercel / trình duyệt) ---
   function callBackendApi(action, params, timeoutMs) {
+    const limitMs = timeoutMs || 45000;
+
     return new Promise(function (resolve, reject) {
-      if (!APPS_SCRIPT_WEB_APP_URL || APPS_SCRIPT_WEB_APP_URL.indexOf("THAY_BANG_") === 0) {
-        reject(new Error("Chưa cấu hình APPS_SCRIPT_WEB_APP_URL trong file app.js."));
+      if (!APPS_SCRIPT_WEB_APP_URL || APPS_SCRIPT_WEB_APP_URL.indexOf("https://script.google.com/") !== 0) {
+        reject(new Error("Chưa cấu hình APPS_SCRIPT_WEB_APP_URL hợp lệ trong file app.js."));
         return;
       }
 
@@ -36,8 +38,8 @@
         if (finished) return;
         finished = true;
         cleanup();
-        reject(new Error("Quá thời gian chờ phản hồi từ Google Apps Script."));
-      }, timeoutMs || 20000);
+        reject(new Error("Quá thời gian chờ (" + Math.round(limitMs / 1000) + "s) từ Google Apps Script."));
+      }, limitMs);
 
       function cleanup() {
         clearTimeout(timer);
@@ -66,7 +68,7 @@
         if (finished) return;
         finished = true;
         cleanup();
-        reject(new Error("Không kết nối được tới Google Apps Script Web App."));
+        reject(new Error("Không tải được script phản hồi từ Apps Script (kiểm tra quyền Who has access: Anyone)."));
       };
 
       document.head.appendChild(script);
@@ -625,7 +627,7 @@
     callBackendApi("getTabData", {
       tabName: "",
       forceRefresh: forceRefresh ? "1" : "0"
-    }, 20000)
+    }, 45000)
       .then(renderDashboard)
       .catch(err => {
         showErrorState(err && err.message ? err.message : String(err));
@@ -633,7 +635,7 @@
   }
 
   function loadMeta() {
-    callBackendApi("getInitialMeta", {}, 15000)
+    callBackendApi("getInitialMeta", {}, 30000)
       .then(meta => { metaState = meta; })
       .catch(() => {});
   }
@@ -1145,7 +1147,7 @@
         adminErrorText.textContent = "Vui lòng nhập mật khẩu.";
         return;
       }
-      callBackendApi("verifyAdminPasscode", { passcode: pass }, 15000)
+      callBackendApi("verifyAdminPasscode", { passcode: pass }, 20000)
         .then(ok => {
           if (!ok) {
             adminErrorText.textContent = "Mật khẩu không đúng.";
@@ -1171,7 +1173,7 @@
       callBackendApi("saveHiddenKpiTabs", {
         passcode: verifiedPasscode,
         hiddenTabs: JSON.stringify(toHide)
-      }, 20000)
+      }, 25000)
         .then(updatedMeta => {
           metaState = updatedMeta;
           closeModal();
