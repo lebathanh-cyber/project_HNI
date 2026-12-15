@@ -1,5 +1,5 @@
 (function () {
-  const APPS_SCRIPT_WEB_APP_URL = "https://script.google.com/a/macros/kiotviet.com/s/AKfycby9q-etqZ7GTQkHl_Wb4917mLschbSA011Rc4kg3dcb_z_udAuj6eDfJYifxlgQH8eE3A/exec";
+  const APPS_SCRIPT_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwfcYoJ31PvNK5kso7bbnrADtbU5p2fd7_yVvb1Hus77Jc8983pGdmfbDv_srdKQ5gN3g/exec";
   const STORAGE_SPLIT_KEY = "hni_split_left_width_px_v1";
 
   let metaState = null;
