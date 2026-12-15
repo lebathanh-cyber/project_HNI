@@ -999,13 +999,12 @@ tbody tr:hover {
   background: #dbeafe;
   color: #1d4ed8;
   border-color: #93c5fd;
-  font-weight: 700;
 }
 
 .shift-p {
-  background: #fef3c7;
-  color: #92400e;
-  border-color: #f59e0b;
+  background: #fef3c7 !important;
+  color: #92400e !important;
+  border-color: #f59e0b !important;
   font-weight: 700;
 }
 
