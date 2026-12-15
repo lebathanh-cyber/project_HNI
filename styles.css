@@ -1002,6 +1002,13 @@ tbody tr:hover {
   font-weight: 700;
 }
 
+.shift-p {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #f59e0b;
+  font-weight: 700;
+}
+
 .err-box {
   padding: 16px;
   color: #b91c1c;
