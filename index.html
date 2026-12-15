@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HNI Workers - Lê Bá Thành Leader HNI</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">HNI</div>
+        <div>
+          <div class="brand-title">HNI Workers</div>
+          <div class="brand-sub">Lê Bá Thành Leader HNI</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="status-toast" id="lastSyncText">Đang tải dữ liệu...</span>
+        <button class="btn" type="button" id="resetSplitBtn" title="Đặt lại 2 vùng 50/50">Đặt lại 50/50</button>
+        <button class="btn" type="button" id="openAdminBtn">Quyền Quản Trị</button>
+      </div>
+    </header>
+
+    <div class="subbar">
+      <div class="subbar-left">
+        <div class="nav-tabs">
+          <button class="nav-tab-btn active" type="button" id="tabDashboardBtn">Dashboard</button>
+
+          <div class="tools-dropdown-wrap" id="toolsDropdownWrap">
+            <button class="nav-tab-btn" type="button" id="toolsDropdownBtn" aria-expanded="false">
+              <span>🔧 Công cụ</span>
+              <span style="font-size:10px;">▾</span>
+            </button>
+            <div class="tools-menu" id="toolsMenu">
+              <button class="tools-menu-item active" type="button" id="openFilterToolMenuItem">
+                <span>Lọc dữ liệu</span>
+              </button>
+              <button class="tools-menu-item" type="button" id="openDedupToolMenuItem">
+                <span>Lọc trùng</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="meta-line" id="metaSubtitle">Đang đồng bộ lịch trực &amp; KPI...</div>
+      </div>
+      <div class="subbar-right">
+        <label class="toggle-auto">
+          <input type="checkbox" id="autoRefreshCheck" checked />
+          <span>Tự động cập nhật 10p</span>
+        </label>
+        <button class="btn btn-primary" type="button" id="refreshBtn">Làm mới dữ liệu</button>
+      </div>
+    </div>
+
+    <!-- DASHBOARD WORKSPACE -->
+    <main class="split-workspace" id="splitWorkspace">
+      <section class="split-pane" id="leftPane">
+        <div class="card">
+          <div class="card-header">
+            <span>Tổng hợp</span>
+            <span id="shiftCountLabel" style="font-size: 11px; font-weight: 500; color: #64748b;"></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Mã số</th>
+                  <th>Nhân sự</th>
+                  <th>Level</th>
+                  <th>Ca trực</th>
+                  <th>KPI</th>
+                </tr>
+              </thead>
+              <tbody id="shiftTableBody">
+                <tr>
+                  <td colspan="5" style="text-align:center; color:#64748b; padding:18px;">Đang tải ca trực...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="vam-stack">
+          <div class="card" id="block1Card">
+            <div class="card-header">
+              <span>1. Biểu đồ KPI Nhân sự</span>
+              <button class="icon-action-btn" type="button" data-zoom-target="block1Container" data-zoom-title="1. Biểu đồ KPI Nhân sự" title="Phóng to / thu nhỏ">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="7"></circle>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                  <line x1="11" y1="8" x2="11" y2="14"></line>
+                  <line x1="8" y1="11" x2="14" y2="11"></line>
+                </svg>
+              </button>
+            </div>
+            <div class="chart-box" id="block1Container">
+              <div style="text-align:center; color:#64748b; padding:14px;">Đang tải biểu đồ 1...</div>
+            </div>
+          </div>
+
+          <div class="vam-split-50">
+            <div class="card" id="block2Card">
+              <div class="card-header">
+                <span id="block2Title">2. So sánh Team 3 miền</span>
+                <button class="icon-action-btn" type="button" data-zoom-target="block2Container" data-zoom-title="2. So sánh Team 3 miền" title="Phóng to / thu nhỏ">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="7"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                    <line x1="11" y1="8" x2="11" y2="14"></line>
+                    <line x1="8" y1="11" x2="14" y2="11"></line>
+                  </svg>
+                </button>
+              </div>
+              <div class="table-wrap" id="block2Container">
+                <div style="text-align:center; color:#64748b; padding:14px;">Đang tải bảng 2...</div>
+              </div>
+            </div>
+
+            <div class="card" id="block3Card">
+              <div class="card-header">
+                <span>3. Biểu đồ So sánh Team</span>
+                <button class="icon-action-btn" type="button" data-zoom-target="block3Container" data-zoom-title="3. Biểu đồ So sánh Team" title="Phóng to / thu nhỏ">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="7"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                    <line x1="11" y1="8" x2="11" y2="14"></line>
+                    <line x1="8" y1="11" x2="14" y2="11"></line>
+                  </svg>
+                </button>
+              </div>
+              <div class="chart-box" id="block3Container">
+                <div style="text-align:center; color:#64748b; padding:14px;">Đang tải biểu đồ 3...</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="split-resizer" id="splitResizer" title="Kéo sang trái/phải để chỉnh độ rộng 2 vùng • Nhấp đúp để đặt lại 50/50"></div>
+
+      <section class="split-pane" id="rightPane">
+        <div class="kpi-outer-card">
+          <div class="card-header">
+            <div class="kpi-header-bar">
+              <div class="kpi-header-left">
+                <span id="kpiPanelTitle">KPI TT DVKH</span>
+                <div class="staff-search-pill">
+                  <svg class="staff-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="7"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                  </svg>
+                  <input
+                    type="text"
+                    id="staffQuickSearchInput"
+                    class="staff-search-input"
+                    placeholder="Tìm tên nhân sự..."
+                    autocomplete="off"
+                  />
+                </div>
+              </div>
+
+              <div class="kpi-status-filter-group" id="kpiEvalFilterGroup" role="group" aria-label="Lọc trạng thái Đạt và KĐ">
+                <button type="button" class="kpi-filter-btn active" data-eval-filter="ALL">Tất cả</button>
+                <button type="button" class="kpi-filter-btn" data-eval-filter="DAT">Đạt</button>
+                <button type="button" class="kpi-filter-btn" data-eval-filter="KD">KĐ</button>
+              </div>
+            </div>
+          </div>
+          <div class="kpi-outer-body" id="kpiSectionsContainer">
+            <div style="text-align:center; color:#64748b; padding:18px;">Đang tải bảng KPI...</div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- TOOLS WORKSPACE 1: LỌC DỮ LIỆU -->
+    <section class="tools-workspace" id="filterWorkspace">
+      <div class="card">
+        <div class="card-header">
+          <span>Lọc dữ liệu</span>
+        </div>
+
+        <div class="tool-section-stack">
+          <div class="bordered-zone">
+            <label class="field-label" for="whatToFilterInput">Cần lọc gì?</label>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <input
+                type="text"
+                id="whatToFilterInput"
+                class="input-box input-box-lg"
+                style="flex:1; min-width:240px;"
+                value=""
+                placeholder="Điền thứ cần lọc: mã hàng, khách hàng, số tài khoản, phiếu kiểm, số điện thoại hoặc từ khóa bất kỳ..."
+              />
+              <button class="btn btn-primary" type="button" id="runFilterBtn">Lọc ngay</button>
+              <button class="btn" type="button" id="clearFilterBtn">Xóa hết</button>
+            </div>
+            <div class="field-hint" id="detectedIntentHint"></div>
+          </div>
+
+          <div class="source-split-2">
+            <div class="bordered-zone active-source" id="importSourceBox">
+              <div>
+                <label class="field-label" for="logFileInput">Import file (.xlsx, .xls, .csv, .txt)</label>
+                <input type="file" id="logFileInput" class="input-box" accept=".xlsx,.xls,.csv,.txt" />
+              </div>
+              <div class="field-hint" id="toolFileStatus"></div>
+            </div>
+
+            <div class="bordered-zone" id="pasteSourceBox">
+              <div>
+                <label class="field-label" for="rawLogInput">Dán text vào đây</label>
+                <textarea
+                  id="rawLogInput"
+                  class="textarea-box"
+                  placeholder=""
+                ></textarea>
+              </div>
+              <div class="field-hint" id="toolPasteStatus"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="result-grid-2">
+        <div class="card">
+          <div class="card-header">
+            <span>List mã (<span id="extractedCodeCount">0</span>)</span>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <button class="icon-action-btn" type="button" id="downloadCodesBtn" title="Tải danh sách mã">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="9"></circle>
+                  <line x1="12" y1="8" x2="12" y2="15"></line>
+                  <polyline points="8.5 11.5 12 15 15.5 11.5"></polyline>
+                </svg>
+              </button>
+              <button class="icon-action-btn" type="button" id="copyCodesIconBtn" title="Copy toàn bộ danh sách mã">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="9" y="9" width="11" height="11" rx="2"></rect>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="tool-section-stack" style="padding:10px; background:#f8fafc;">
+            <div class="code-list-box" id="extractedCodeListBox"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span>Chi tiết dòng dữ liệu khớp</span>
+            <span id="toolResultStats" style="font-size:11.5px; font-weight:500; color:#64748b;"></span>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  <th>Thời gian</th>
+                  <th>Nhân viên</th>
+                  <th>Tính năng</th>
+                  <th>Mã khớp</th>
+                  <th>Chi tiết</th>
+                </tr>
+              </thead>
+              <tbody id="toolResultTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TOOLS WORKSPACE 2: LỌC TRÙNG -->
+    <section class="tools-workspace" id="dedupWorkspace">
+      <div class="card">
+        <div class="card-header">
+          <span>Lọc trùng (2 cột Excel / Sheet)</span>
+          <div style="display:flex; gap:8px;">
+            <button class="btn" type="button" id="clearDedupBtn" style="padding:4px 10px; font-size:11px;">Xóa trắng</button>
+          </div>
+        </div>
+
+        <div class="tool-section-stack">
+          <div class="dedup-row-3">
+            <div class="data-group-box" style="grid-column: span 2;">
+              <div class="data-group-title">
+                <span>Vùng dữ liệu</span>
+                <span id="dedupPairStats" style="font-size:11px; color:#334155;"></span>
+              </div>
+
+              <div class="data-group-cols">
+                <div class="col-input-card">
+                  <label class="field-label" for="dedupCol1Input">Cột 1</label>
+                  <textarea
+                    id="dedupCol1Input"
+                    class="dedup-textarea"
+                    placeholder="Dán dữ liệu cột 1 (mỗi dòng 1 giá trị)..."
+                  ></textarea>
+                  <div class="field-hint" id="dedupCol1Count">0 dòng</div>
+                </div>
+
+                <div class="col-input-card">
+                  <label class="field-label" for="dedupCol2Input">Cột 2</label>
+                  <textarea
+                    id="dedupCol2Input"
+                    class="dedup-textarea"
+                    placeholder="Dán dữ liệu cột 2 (mỗi dòng 1 giá trị)..."
+                  ></textarea>
+                  <div class="field-hint" id="dedupCol2Count">0 dòng</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="result-zone-card">
+              <div class="result-zone-header">
+                <span>Kết quả (<span id="dedupResultCount">0</span>)</span>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <button class="icon-action-btn" type="button" id="downloadDedupBtn" title="Tải kết quả CSV">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="9"></circle>
+                      <line x1="12" y1="8" x2="12" y2="15"></line>
+                      <polyline points="8.5 11.5 12 15 15.5 11.5"></polyline>
+                    </svg>
+                  </button>
+                  <button class="icon-action-btn" type="button" id="copyDedupBtn" title="Copy kết quả">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="9" y="9" width="11" height="11" rx="2"></rect>
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="dedup-result-two-cols">
+                <div class="dedup-result-col" id="dedupResCol1Box">
+                  <div class="dedup-result-col-head col1">
+                    <span>Cột 1</span>
+                    <span id="dedupResCol1Count">0</span>
+                  </div>
+                  <div id="dedupResCol1List" style="display:flex; flex-direction:column; gap:5px;"></div>
+                </div>
+
+                <div class="dedup-result-col" id="dedupResCol2Box">
+                  <div class="dedup-result-col-head col2">
+                    <span>Cột 2</span>
+                    <span id="dedupResCol2Count">0</span>
+                  </div>
+                  <div id="dedupResCol2List" style="display:flex; flex-direction:column; gap:5px;"></div>
+                </div>
+              </div>
+
+              <div class="field-hint">Dữ liệu không bị trùng điền theo từng cột tương ứng; bấm từng ô để copy.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Zoom Modal -->
+  <div class="zoom-backdrop" id="zoomModal">
+    <div class="zoom-dialog">
+      <div class="zoom-header">
+        <span id="zoomModalTitle">Xem chi tiết</span>
+        <div class="zoom-controls">
+          <button class="btn" type="button" id="zoomOutBtn" title="Thu nhỏ">-</button>
+          <span id="zoomScaleLabel" style="font-size:12px; min-width:44px; text-align:center;">100%</span>
+          <button class="btn" type="button" id="zoomInBtn" title="Phóng to">+</button>
+          <button class="btn" type="button" id="closeZoomBtn">✕</button>
+        </div>
+      </div>
+      <div class="zoom-body">
+        <div class="zoom-scaled-content" id="zoomModalContent"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin Modal -->
+  <div class="modal-backdrop" id="adminModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <span>Cấu hình hiển thị tab KPI</span>
+        <button class="btn" type="button" id="closeAdminBtn" style="padding:3px 8px;">✕</button>
+      </div>
+      <div class="modal-body" id="adminAuthStep">
+        <label style="font-size:12px; font-weight:600;">Nhập mật khẩu quản trị:</label>
+        <input type="password" class="input-pass" id="adminPassInput" placeholder="••••••••" />
+        <div id="adminErrorText" style="color:#dc2626; font-size:12px;"></div>
+      </div>
+      <div class="modal-body" id="adminTabsStep" style="display:none;">
+        <div style="font-size:12px; color:#475569;">Bỏ chọn tab nào thì tab đó sẽ bị ẩn trên bảng KPI:</div>
+        <div class="tab-check-list" id="adminTabChecklist"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" type="button" id="cancelAdminBtn">Đóng</button>
+        <button class="btn btn-primary" type="button" id="adminActionBtn">Xác nhận</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
