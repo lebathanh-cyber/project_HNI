@@ -1254,14 +1254,14 @@
         border-color: #2563eb;
         color: #ffffff;
       }
-     .hni-solo-btn--summary {
-  margin-left: 8px;
-  margin-right: auto;
-}
-.hni-solo-btn--kpi {
-  margin-left: auto;
-  margin-right: 6px;
-}
+      .hni-solo-btn--summary {
+        margin-left: 8px;
+        margin-right: auto;
+      }
+      .hni-solo-btn--kpi {
+        margin-left: auto;
+        margin-right: 6px;
+      }
     `;
     document.head.appendChild(style);
   }
@@ -1284,6 +1284,18 @@
     for (const el of candidates) {
       if (el.children.length > 0) continue;
       if ((el.textContent || "").trim().toLowerCase() === target) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function findKpiTitleElement() {
+    const candidates = document.querySelectorAll("h1, h2, h3, h4, strong, span, div");
+    for (const el of candidates) {
+      if (el.children.length > 0) continue;
+      const t = (el.textContent || "").trim();
+      if (/^KPI\s+TT\s+DVKH(\s+T\d{1,2})?$/i.test(t)) {
         return el;
       }
     }
@@ -1314,7 +1326,6 @@
     injectStyles();
     cleanupLegacyGroups();
 
-    // Vùng 1: Chỉ nút "Lịch làm" bo khung riêng, đặt ngay cạnh chữ "Tổng hợp"
     if (!document.querySelector('[data-sheet-nav="summary-schedule"]')) {
       const summaryTitle = findHeadingElementByText("Tổng hợp");
       if (summaryTitle) {
@@ -1329,9 +1340,8 @@
       }
     }
 
-    // Vùng 2: Chỉ nút "Bảng KPI" bo khung riêng, tách khỏi ô tìm kiếm và đặt cạnh nhóm lọc Tất cả / Đạt / KĐ
     if (!document.querySelector('[data-sheet-nav="kpi-sheet"]')) {
-      const kpiTitle = findHeadingElementByText("KPI TT DVKH");
+      const kpiTitle = findKpiTitleElement();
       const filterGroup = findKpiFilterGroup(kpiTitle);
       const btnKpi = createSingleButton({
         role: "kpi-link",
@@ -1529,7 +1539,6 @@
   function ensureInfoShell() {
     injectHeaderBarStyles();
 
-    // Xóa pill cũ nếu còn sót
     const oldPill = document.getElementById("hniHeaderWeatherPill");
     if (oldPill) oldPill.remove();
 
@@ -1861,7 +1870,6 @@
     );
     if (!heading) return null;
 
-    // Leo tối đa 4 cấp để tìm card chứa đúng 1 mục (không chứa tiêu đề của mục khác)
     const otherTitles = ["1. Biểu đồ KPI Nhân sự", "2. So sánh Team 3 miền", "3. Biểu đồ So sánh Team", "KPI TT DVKH"].filter(
       (t) => t !== titleText
     );
@@ -1928,7 +1936,6 @@
       hideZoomButtonsInCard(teamChartCard);
     }
 
-    // Chỉ gộp lưới cho 2 card mục 2 & mục 3 nếu chúng là anh em trực tiếp và không chứa bảng KPI bên phải
     if (
       regionTableCard &&
       teamChartCard &&
@@ -1988,6 +1995,7 @@
 
   let isScrollingProgrammatically = false;
   let lastRenderSignature = "";
+  let isApplyingDom = false;
 
   function getCurrentMonthTag() {
     const m = new Date().getMonth() + 1;
@@ -2243,7 +2251,7 @@
         const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
         if (!/^TT\s*DVKH(\s*T\d{1,2})?$/i.test(txt) || txt.length > 25) return false;
         const r = el.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && r.bottom <= tableRect.top + 16 && tableRect.top - r.bottom <= 140;
+        return r.width > 0 && r.height > 0 && r.bottom <= tableRect.top + 20 && tableRect.top - r.bottom <= 160;
       }
     );
 
@@ -2289,7 +2297,6 @@
       return subRow;
     }
 
-    // Leo lên phần tử khối an toàn trước firstTable để chèn ngay phía trên bảng
     let tableAnchor = firstTable;
     while (tableAnchor.parentElement && TABLE_STRUCT_TAGS.has(tableAnchor.parentElement.tagName)) {
       tableAnchor = tableAnchor.parentElement;
@@ -2483,7 +2490,8 @@
   }
 
   function renderTeamKpiQuickBar() {
-    if (isScrollingProgrammatically) return;
+    if (isScrollingProgrammatically || isApplyingDom) return;
+    isApplyingDom = true;
     try {
       injectQuickBarStyles();
 
@@ -2531,7 +2539,10 @@
       }
 
       syncRowBelowTtDvkh(items);
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      isApplyingDom = false;
+    }
   }
 
   function scheduleInitialSync() {
@@ -2549,6 +2560,7 @@
 
   let debounceTimer = null;
   const observer = new MutationObserver((mutations) => {
+    if (isApplyingDom || isScrollingProgrammatically) return;
     const isSelfChange = mutations.every((m) => {
       const t = m.target;
       if (!(t instanceof Element)) return false;
@@ -2558,7 +2570,7 @@
         t.classList.contains("hni-team-target-highlight")
       );
     });
-    if (isSelfChange || isScrollingProgrammatically) return;
+    if (isSelfChange) return;
 
     clearTimeout(debounceTimer);
     debounceTimer = setTimeout(renderTeamKpiQuickBar, 200);
