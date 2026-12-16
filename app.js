@@ -2596,7 +2596,9 @@
       .hni-qc-col-cell {
         text-align: center !important;
         white-space: nowrap !important;
-        width: 52px;
+        width: 64px;
+        padding-left: 14px !important;
+        padding-right: 12px !important;
       }
       .hni-qc-badge {
         display: inline-flex;
@@ -2609,6 +2611,7 @@
         font-size: 11px;
         font-weight: 700;
         line-height: 1;
+        margin-left: 4px;
       }
       .hni-qc-badge.has-err {
         background: #fee2e2;
