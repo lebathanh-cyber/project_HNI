@@ -1779,127 +1779,189 @@
   observer.observe(document.body, { childList: true, subtree: true });
 })();
 
-// === AUTO RESIZE MODAL KÍNH LÚP THEO TỪNG MỤC ===
-(function initSmartZoomModalResize() {
-  const PRESETS = {
-    // 1. Biểu đồ KPI Nhân sự: ngang rộng để cột tên nhân sự thoáng, cao vừa đủ biểu đồ + chú thích
-    "1. Biểu đồ KPI Nhân sự": {
-      width: "min(92vw, 1180px)",
-      maxWidth: "94vw",
-      height: "auto",
-      maxHeight: "82vh"
-    },
-    // 2. So sánh Team 3 miền: bảng 8 dòng gọn bề ngang, không dư mảng trắng lớn bên phải/dưới
-    "2. So sánh Team 3 miền": {
-      width: "min(86vw, 920px)",
-      maxWidth: "92vw",
-      height: "auto",
-      maxHeight: "80vh"
-    },
-    // 3. Biểu đồ So sánh Team: 7 team nên khung gọn vừa phải, cân đối với chiều cao cột
-    "3. Biểu đồ So sánh Team": {
-      width: "min(78vw, 880px)",
-      maxWidth: "90vw",
-      height: "auto",
-      maxHeight: "82vh"
-    }
-  };
+// === BỎ KÍNH LÚP & RESIZE CÂN ĐỐI 3 MỤC HIỂN THỊ ĐỦ THÔNG TIN ===
+(function initBalancedPanelsWithoutZoom() {
+  function injectPanelStyles() {
+    if (document.getElementById("hni-balanced-panels-style")) return;
+    const style = document.createElement("style");
+    style.id = "hni-balanced-panels-style";
+    style.textContent = `
+      /* Ẩn nút kính lúp trên cả 3 mục */
+      [data-hni-zoom-hidden="true"] {
+        display: none !important;
+      }
 
-  function getZoomScaleFactor(modalEl) {
-    const pctText = Array.from(modalEl.querySelectorAll("span, div, button"))
-      .map((el) => (el.textContent || "").trim())
-      .find((t) => /^\d{2,3}%$/.test(t));
-    if (!pctText) return 1;
-    const num = parseInt(pctText, 10);
-    return Number.isFinite(num) && num > 0 ? num / 100 : 1;
+      /* Căn chỉnh lưới khu vực dưới bảng Tổng hợp cho cân đối, không cắt chữ */
+      .hni-panel-card {
+        box-sizing: border-box !important;
+        overflow: visible !important;
+        max-width: 100% !important;
+      }
+
+      /* Mục 1: 1. Biểu đồ KPI Nhân sự — đủ rộng và đủ thoáng trục X cho cả 17 nhân sự */
+      .hni-panel-kpi-chart {
+        min-height: 330px !important;
+      }
+      .hni-panel-kpi-chart canvas,
+      .hni-panel-kpi-chart svg {
+        max-width: 100% !important;
+        width: 100% !important;
+        min-height: 255px !important;
+      }
+
+      /* Hàng dưới: chia 2 cột cân đối hơn để bảng Team 3 miền không bị bóp hẹp và biểu đồ Team rộng rãi */
+      .hni-bottom-split-row {
+        display: grid !important;
+        grid-template-columns: minmax(430px, 1.05fr) minmax(420px, 1fr) !important;
+        gap: 14px !important;
+        align-items: stretch !important;
+        width: 100% !important;
+      }
+
+      @media (max-width: 1180px) {
+        .hni-bottom-split-row {
+          grid-template-columns: 1fr !important;
+        }
+      }
+
+      /* Mục 2: 2. So sánh Team 3 miền — hiển thị đầy đủ các cột không bị thanh cuộn ngang cắt mất */
+      .hni-panel-region-table {
+        min-height: 340px !important;
+      }
+      .hni-panel-region-table table {
+        width: 100% !important;
+        table-layout: auto !important;
+        border-collapse: collapse !important;
+      }
+      .hni-panel-region-table th,
+      .hni-panel-region-table td {
+        padding: 6px 8px !important;
+        font-size: 12px !important;
+        white-space: nowrap !important;
+      }
+
+      /* Mục 3: 3. Biểu đồ So sánh Team — cân đối kích thước để hiển thị rõ cả 7 team và cột biểu đồ */
+      .hni-panel-team-chart {
+        min-height: 340px !important;
+      }
+      .hni-panel-team-chart canvas,
+      .hni-panel-team-chart svg {
+        max-width: 100% !important;
+        width: 100% !important;
+        min-height: 265px !important;
+      }
+    `;
+    document.head.appendChild(style);
   }
 
-  function findActiveZoomModal() {
-    const candidates = Array.from(document.querySelectorAll("div, section, dialog"));
-    for (let i = candidates.length - 1; i >= 0; i--) {
-      const el = candidates[i];
-      const text = el.innerText || "";
-      const hasCloseOrZoom =
-        el.querySelector("canvas, svg, table") &&
-        (/1\. Biểu đồ KPI Nhân sự|2\. So sánh Team 3 miền|3\. Biểu đồ So sánh Team/.test(text));
-      if (!hasCloseOrZoom) continue;
+  function findCardByTitle(titleKeyword) {
+    const els = Array.from(document.querySelectorAll("h1, h2, h3, h4, strong, span, div"));
+    const heading = els.find(
+      (el) =>
+        el.children.length === 0 &&
+        (el.textContent || "").trim().includes(titleKeyword) &&
+        el.offsetHeight > 0
+    );
+    if (!heading) return null;
 
+    let curr = heading.parentElement;
+    for (let i = 0; i < 6 && curr; i++) {
+      const rect = curr.getBoundingClientRect();
+      const hasContent = curr.querySelector("canvas, svg, table");
+      if (hasContent && rect.width > 220 && rect.height > 120) {
+        return curr;
+      }
+      curr = curr.parentElement;
+    }
+    return heading.parentElement;
+  }
+
+  function hideZoomButtonsInCard(card) {
+    if (!card) return;
+    const candidates = Array.from(card.querySelectorAll("button, a, [role='button'], span, div"));
+    candidates.forEach((el) => {
       const rect = el.getBoundingClientRect();
-      const style = window.getComputedStyle(el);
-      const isOverlayBox =
-        rect.width >= 320 &&
-        rect.height >= 180 &&
-        rect.width < window.innerWidth &&
-        rect.height < window.innerHeight &&
-        style.display !== "none" &&
-        style.visibility !== "hidden";
+      const hasSvg = Boolean(el.querySelector("svg"));
+      const label = ((el.getAttribute("aria-label") || "") + " " + (el.title || "")).toLowerCase();
+      const text = (el.textContent || "").trim();
 
-      if (isOverlayBox) return el;
-    }
-    return null;
+      const looksLikeMagnifier =
+        (hasSvg && rect.width > 0 && rect.width <= 44 && rect.height > 0 && rect.height <= 44 && !text) ||
+        /zoom|kính lúp|phóng to/i.test(label) ||
+        text === "🔍";
+
+      if (looksLikeMagnifier) {
+        el.setAttribute("data-hni-zoom-hidden", "true");
+      }
+    });
   }
 
-  function applySmartModalSize() {
-    const modal = findActiveZoomModal();
-    if (!modal) return;
+  function triggerChartResize() {
+    window.dispatchEvent(new Event("resize"));
+  }
 
-    const fullText = modal.innerText || "";
-    const matchedKey = Object.keys(PRESETS).find((key) => fullText.includes(key));
-    const preset = matchedKey
-      ? PRESETS[matchedKey]
-      : {
-          width: "min(84vw, 960px)",
-          maxWidth: "92vw",
-          height: "auto",
-          maxHeight: "82vh"
-        };
+  function applyLayoutBalance() {
+    injectPanelStyles();
 
-    const scale = getZoomScaleFactor(modal);
+    const kpiChartCard = findCardByTitle("1. Biểu đồ KPI Nhân sự");
+    const regionTableCard = findCardByTitle("2. So sánh Team 3 miền");
+    const teamChartCard = findCardByTitle("3. Biểu đồ So sánh Team");
 
-    modal.style.setProperty("width", preset.width, "important");
-    modal.style.setProperty("max-width", preset.maxWidth, "important");
-    modal.style.setProperty("height", preset.height, "important");
-    modal.style.setProperty("max-height", preset.maxHeight, "important");
-    modal.style.setProperty("overflow", "auto", "important");
-    modal.style.setProperty("box-sizing", "border-box", "important");
+    [kpiChartCard, regionTableCard, teamChartCard].forEach((card) => {
+      if (!card) return;
+      card.classList.add("hni-panel-card");
+      hideZoomButtonsInCard(card);
+    });
 
-    // Thu gọn khoảng trống dư bên trong thân modal nếu có wrapper ép chiều cao lớn
-    Array.from(modal.children).forEach((child) => {
-      const cStyle = window.getComputedStyle(child);
-      if (cStyle.flexGrow === "1" || parseFloat(cStyle.minHeight) > 360) {
-        child.style.setProperty("flex", "0 1 auto", "important");
-        child.style.setProperty("min-height", "0px", "important");
-        child.style.setProperty("height", "auto", "important");
+    if (kpiChartCard) {
+      kpiChartCard.classList.add("hni-panel-kpi-chart");
+    }
+
+    if (regionTableCard) {
+      regionTableCard.classList.add("hni-panel-region-table");
+      // Xóa scroll ngang ép hẹp bảng nếu wrapper đang khóa chiều rộng
+      regionTableCard.querySelectorAll("*").forEach((sub) => {
+        const s = window.getComputedStyle(sub);
+        if (s.overflowX === "auto" || s.overflowX === "scroll") {
+          sub.style.setProperty("overflow-x", "visible", "important");
+        }
+      });
+    }
+
+    if (teamChartCard) {
+      teamChartCard.classList.add("hni-panel-team-chart");
+    }
+
+    // Gom mục 2 và mục 3 vào cùng một hàng grid 2 cột cân đối nếu đang nằm chung cha
+    if (regionTableCard && teamChartCard && regionTableCard.parentElement === teamChartCard.parentElement) {
+      teamChartCard.parentElement.classList.add("hni-bottom-split-row");
+    }
+
+    // Đóng modal zoom nếu đang mở sẵn từ trước
+    document.querySelectorAll("[role='dialog']").forEach((dlg) => {
+      const txt = dlg.innerText || "";
+      if (/1\. Biểu đồ KPI Nhân sự|2\. So sánh Team 3 miền|3\. Biểu đồ So sánh Team/.test(txt)) {
+        dlg.style.setProperty("display", "none", "important");
       }
     });
 
-    // Áp dụng scale nhẹ khi bấm nút - / +
-    const contentBox = modal.querySelector("canvas, svg, table");
-    if (contentBox && contentBox.parentElement) {
-      const targetWrap =
-        contentBox.closest("[data-zoom-content]") || contentBox.parentElement;
-      if (targetWrap !== modal) {
-        targetWrap.style.transformOrigin = "top center";
-        targetWrap.style.transform = scale === 1 ? "" : `scale(${scale})`;
-      }
-    }
+    triggerChartResize();
   }
 
-  document.addEventListener("click", (e) => {
-    const btn = e.target.closest("button, a, [role='button']");
-    if (!btn) return;
-    const isZoomTrigger =
-      btn.querySelector("svg") ||
-      /^[+\-×x✕]$/.test((btn.textContent || "").trim()) ||
-      /zoom|kính lúp/i.test(btn.getAttribute("aria-label") || btn.title || "");
-    if (isZoomTrigger) {
-      setTimeout(applySmartModalSize, 40);
-      setTimeout(applySmartModalSize, 160);
-    }
-  });
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      applyLayoutBalance();
+      setTimeout(triggerChartResize, 250);
+    });
+  } else {
+    applyLayoutBalance();
+    setTimeout(triggerChartResize, 250);
+  }
 
+  let timer = null;
   const observer = new MutationObserver(() => {
-    applySmartModalSize();
+    clearTimeout(timer);
+    timer = setTimeout(applyLayoutBalance, 80);
   });
   observer.observe(document.body, { childList: true, subtree: true });
 })();
