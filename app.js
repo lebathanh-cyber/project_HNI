@@ -2104,8 +2104,7 @@
         color: #ffffff;
       }
       #${SUB_TEAM_ROW_ID} {
-        display: flex !important;
-        align-items: center !important;
+        display: block !important;
         width: 100% !important;
         box-sizing: border-box !important;
         margin: 6px 0 4px 0 !important;
@@ -2132,161 +2131,7 @@
     });
     if (!kpiTitle) return { kpiTitle: null, headerRow: null };
 
-    const desiredTitle = `KPI TT DVKH ${getCurrentMonthTag()}`;
-    if ((kpiTitle.textContent || "").trim() !== desiredTitle) {
-      kpiTitle.textContent = desiredTitle;
-    }
-    kpiTitle.classList.add("hni-kpi-title-nowrap");
-
-    let headerRow = kpiTitle.parentElement;
-    for (let i = 0; i < 4 && headerRow; i++) {
-      const hasSearch = Boolean(headerRow.querySelector("input"));
-      const hasFilterBtn = Array.from(headerRow.querySelectorAll("button")).some((b) =>
-        /^(tất cả|đạt|kđ)$/i.test((b.textContent || "").trim())
-      );
-      if (hasSearch && hasFilterBtn) {
-        return { kpiTitle, headerRow };
-      }
-      headerRow = headerRow.parentElement;
-    }
-
-    return { kpiTitle, headerRow: kpiTitle.parentElement };
-  }
-
-  function setupTwoRowHeader(headerRow, kpiTitle, bar) {
-    if (!headerRow || !headerRow.parentElement) return;
-
-    const parent = headerRow.parentElement;
-    let stack = document.getElementById(WRAPPER_ID);
-    if (!stack) {
-      stack = document.createElement("div");
-      stack.id = WRAPPER_ID;
-      parent.insertBefore(stack, headerRow);
-    } else if (stack.parentElement !== parent) {
-      parent.insertBefore(stack, headerRow);
-    }
-
-    if (headerRow.parentElement !== stack) {
-      stack.appendChild(headerRow);
-    }
-
-    const searchInput = headerRow.querySelector("input");
-    const filterBtn = Array.from(headerRow.querySelectorAll("button")).find((b) =>
-      /^(tất cả|đạt|kđ)$/i.test((b.textContent || "").trim())
-    );
-    const kpiSheetBtn = headerRow.querySelector('[data-sheet-nav="kpi-sheet"]');
-    const filterGroup = filterBtn ? filterBtn.parentElement : null;
-
-    if (kpiTitle && searchInput && filterBtn) {
-      headerRow.classList.add("hni-kpi-top-header-row");
-
-      let leftGroup = headerRow.querySelector(":scope > .hni-kpi-top-left");
-      if (!leftGroup) {
-        leftGroup = document.createElement("div");
-        leftGroup.className = "hni-kpi-top-left";
-        headerRow.insertBefore(leftGroup, headerRow.firstChild);
-      }
-      if (kpiTitle.parentElement !== leftGroup) {
-        leftGroup.appendChild(kpiTitle);
-      }
-      const searchWrap =
-        searchInput.parentElement && searchInput.parentElement !== headerRow && searchInput.parentElement !== leftGroup
-          ? searchInput.parentElement
-          : searchInput;
-      if (searchWrap.parentElement !== leftGroup) {
-        leftGroup.appendChild(searchWrap);
-      }
-
-      let rightGroup = headerRow.querySelector(":scope > .hni-kpi-top-right");
-      if (!rightGroup) {
-        rightGroup = document.createElement("div");
-        rightGroup.className = "hni-kpi-top-right";
-        headerRow.appendChild(rightGroup);
-      }
-      if (kpiSheetBtn && kpiSheetBtn.parentElement !== rightGroup) {
-        rightGroup.appendChild(kpiSheetBtn);
-      }
-      if (filterGroup && filterGroup.parentElement !== rightGroup) {
-        rightGroup.appendChild(filterGroup);
-      }
-    }
-
-    if (bar && bar.parentElement !== stack) {
-      stack.appendChild(bar);
-    }
-  }
-
-  function findFirstKpiTable() {
-    const tables = Array.from(document.querySelectorAll("table"));
-    return (
-      tables.find((tbl) => {
-        const rect = tbl.getBoundingClientRect();
-        if (rect.width === 0 || rect.height === 0) return false;
-        const txt = (tbl.innerText || "").toUpperCase();
-        return txt.includes("MÃ SỐ") && txt.includes("NHÂN SỰ") && txt.includes("TỔNG KPI");
-      }) || null
-    );
-  }
-
-  function syncRowBelowTtDvkh(items) {
-    const hniItem = items.find((x) => /hni/i.test(x.name));
-    const teamTitleText = hniItem ? hniItem.name : "Team HNI Thành";
-
-    let subRow = document.getElementById(SUB_TEAM_ROW_ID);
-    if (!subRow) {
-      subRow = document.createElement("div");
-      subRow.id = SUB_TEAM_ROW_ID;
-    }
-    if (subRow.textContent !== teamTitleText) {
-      subRow.textContent = teamTitleText;
-    }
-
-    // Tìm dòng/ô chứa "TT DVKH T12" để chèn 1 hàng ngay bên dưới nó
-    const bannerLeaf = Array.from(document.querySelectorAll("div, span, p, h1, h2, h3, h4, strong, td, th")).find(
-      (el) => {
-        if (el.id === WRAPPER_ID || el.id === BAR_ID || el.id === SUB_TEAM_ROW_ID) return false;
-        if (el.closest(`#${WRAPPER_ID}`) || el.closest(`#${BAR_ID}`)) return false;
-        const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
-        return /^TT\s*DVKH(\s*T\d{1,2})?$/i.test(txt) && txt.length <= 25 && el.children.length === 0;
-      }
-    );
-
-    if (bannerLeaf && bannerLeaf.parentElement) {
-      // Nếu bannerLeaf nằm trong dòng/khối ngang thì chèn ngay sau khối dòng đó
-      const rowBlock =
-        bannerLeaf.parentElement.parentElement &&
-        bannerLeaf.parentElement.parentElement.getBoundingClientRect().height <= 60 &&
-        bannerLeaf.parentElement.parentElement.tagName !== "BODY"
-          ? bannerLeaf.parentElement.parentElement
-          : bannerLeaf.parentElement;
-
-      if (subRow.parentElement !== rowBlock.parentElement || subRow.previousElementSibling !== rowBlock) {
-        rowBlock.insertAdjacentElement("afterend", subRow);
-      }
-      return subRow;
-    }
-
-    const firstTable = findFirstKpiTable();
-    if (firstTable && firstTable.parentElement) {
-      if (subRow.parentElement !== firstTable.parentElement || subRow.nextElementSibling !== firstTable) {
-        firstTable.parentElement.insertBefore(subRow, firstTable);
-      }
-    }
-
-    return subRow;
-  }
-
-  function parsePercentValue(rawText) {
-    if (!rawText) return null;
-    const match = String(rawText).replace(",", ".").match(/-?\d+(?:\.\d+)?\s*%/);
-    if (!match) return null;
-    const num = parseFloat(match[0].replace("%", "").trim());
-    return Number.isFinite(num) ? num : null;
-  }
-
-  function formatPercentText(pctNum) {
-    if (typeof pctNum === "number" && Number.isFinite(pctNum)) {
-      return `${pctNum.toFixed(2).replace(".", ",")}%`;
+    const desiredTitle = `KPI TT DVKH ${getCurrentMonthTag()}`; if ((kpiTitle.textContent \vert{}\vert{} "").trim() !== desiredTitle) { kpiTitle.textContent = desiredTitle; } kpiTitle.classList.add("hni-kpi-title-nowrap");  let headerRow = kpiTitle.parentElement; for (let i = 0; i < 4 && headerRow; i++) { const hasSearch = Boolean(headerRow.querySelector("input")); const hasFilterBtn = Array.from(headerRow.querySelectorAll("button")).some((b) => /^(tất cả\vert{}đạt\vert{}kđ)$/i.test((b.textContent \vert{}\vert{} "").trim()) ); if (hasSearch && hasFilterBtn) { return { kpiTitle, headerRow }; } headerRow = headerRow.parentElement; }  return { kpiTitle, headerRow: kpiTitle.parentElement }; }  function setupTwoRowHeader(headerRow, kpiTitle, bar) { if (!headerRow \vert{}\vert{} !headerRow.parentElement) return;  const parent = headerRow.parentElement; let stack = document.getElementById(WRAPPER_ID); if (!stack) { stack = document.createElement("div"); stack.id = WRAPPER_ID; parent.insertBefore(stack, headerRow); } else if (stack.parentElement !== parent) { parent.insertBefore(stack, headerRow); }  if (headerRow.parentElement !== stack) { stack.appendChild(headerRow); }  const searchInput = headerRow.querySelector("input"); const filterBtn = Array.from(headerRow.querySelectorAll("button")).find((b) => /^(tất cả\vert{}đạt\vert{}kđ)$/i.test((b.textContent \vert{}\vert{} "").trim()) ); const kpiSheetBtn = headerRow.querySelector('[data-sheet-nav="kpi-sheet"]'); const filterGroup = filterBtn ? filterBtn.parentElement : null;  if (kpiTitle && searchInput && filterBtn) { headerRow.classList.add("hni-kpi-top-header-row");  let leftGroup = headerRow.querySelector(":scope > .hni-kpi-top-left"); if (!leftGroup) { leftGroup = document.createElement("div"); leftGroup.className = "hni-kpi-top-left"; headerRow.insertBefore(leftGroup, headerRow.firstChild); } if (kpiTitle.parentElement !== leftGroup) { leftGroup.appendChild(kpiTitle); } const searchWrap = searchInput.parentElement && searchInput.parentElement !== headerRow && searchInput.parentElement !== leftGroup ? searchInput.parentElement : searchInput; if (searchWrap.parentElement !== leftGroup) { leftGroup.appendChild(searchWrap); }  let rightGroup = headerRow.querySelector(":scope > .hni-kpi-top-right"); if (!rightGroup) { rightGroup = document.createElement("div"); rightGroup.className = "hni-kpi-top-right"; headerRow.appendChild(rightGroup); } if (kpiSheetBtn && kpiSheetBtn.parentElement !== rightGroup) { rightGroup.appendChild(kpiSheetBtn); } if (filterGroup && filterGroup.parentElement !== rightGroup) { rightGroup.appendChild(filterGroup); } }  if (bar && bar.parentElement !== stack) { stack.appendChild(bar); } }  function findFirstKpiTable() { const tables = Array.from(document.querySelectorAll("table")); return ( tables.find((tbl) => { const rect = tbl.getBoundingClientRect(); if (rect.width === 0 \vert{}\vert{} rect.height === 0) return false; const txt = (tbl.innerText \vert{}\vert{} "").toUpperCase(); return txt.includes("MÃ SỐ") && txt.includes("NHÂN SỰ") && txt.includes("TỔNG KPI"); }) \vert{}\vert{} null ); }  function findTtDvkhBannerForTable(firstTable) { if (!firstTable) return null; const tableRect = firstTable.getBoundingClientRect();  const candidates = Array.from(document.querySelectorAll("div, span, p, h1, h2, h3, h4, strong, b, td, th")).filter( (el) => { if (el.id === WRAPPER_ID \vert{}\vert{} el.id === BAR_ID \vert{}\vert{} el.id === SUB_TEAM_ROW_ID) return false; if (el.closest(`#${WRAPPER_ID}`) || el.closest(`#${BAR_ID}`)) return false; if (el.contains(firstTable)) return false;  const txt = (el.textContent \vert{}\vert{} "").replace(/\s+/g, " ").trim(); if (!/^TT\s*DVKH(\s*T\d{1,2})?$/i.test(txt) \vert{}\vert{} txt.length > 25) return false;  const rect = el.getBoundingClientRect(); if (rect.width === 0 \vert{}\vert{} rect.height === 0) return false; // Nằm ngay phía trên bảng KPI đầu tiên return rect.bottom <= tableRect.top + 8 && tableRect.top - rect.bottom <= 120; } );  if (candidates.length === 0) return null; // Lấy phần tử nằm gần bảng nhất và cấp sâu nhất candidates.sort((a, b) => { const da = Math.abs(tableRect.top - a.getBoundingClientRect().bottom); const db = Math.abs(tableRect.top - b.getBoundingClientRect().bottom); if (da !== db) return da - db; return b.querySelectorAll("*").length - a.querySelectorAll("*").length; });  return candidates[0]; }  function syncRowBelowTtDvkh(items) { const hniItem = items.find((x) => /hni/i.test(x.name)); const teamTitleText = hniItem ? hniItem.name : "Team HNI Thành";  let subRow = document.getElementById(SUB_TEAM_ROW_ID); if (!subRow) { subRow = document.createElement("div"); subRow.id = SUB_TEAM_ROW_ID; } if (subRow.textContent !== teamTitleText) { subRow.textContent = teamTitleText; }  const firstTable = findFirstKpiTable(); const bannerEl = findTtDvkhBannerForTable(firstTable);  if (bannerEl) { // Nếu banner nằm trong một dòng ngang (width lớn hơn text và height gọn) thì chèn ngay sau dòng đó let anchorEl = bannerEl; let p = bannerEl.parentElement; for (let i = 0; i < 2 && p && p !== document.body && !p.contains(firstTable); i++) { const pRect = p.getBoundingClientRect(); if (pRect.height > 0 && pRect.height <= 64 && p.contains(bannerEl)) { anchorEl = p; } p = p.parentElement; }  if (anchorEl.parentElement && (subRow.parentElement !== anchorEl.parentElement \vert{}\vert{} subRow.previousElementSibling !== anchorEl)) { anchorEl.insertAdjacentElement("afterend", subRow); } return subRow; }  if (firstTable && firstTable.parentElement) { if (subRow.parentElement !== firstTable.parentElement \vert{}\vert{} subRow.nextElementSibling !== firstTable) { firstTable.parentElement.insertBefore(subRow, firstTable); } }  return subRow; }  function parsePercentValue(rawText) { if (!rawText) return null; const match = String(rawText).replace(",", ".").match(/-?\d+(?:\.\d+)?\s*\%/); if (!match) return null; const num = parseFloat(match[0].replace("\%", "").trim()); return Number.isFinite(num) ? num : null; }  function formatPercentText(pctNum) { if (typeof pctNum === "number" && Number.isFinite(pctNum)) { return `${pctNum.toFixed(2).replace(".", ",")}%`;
     }
     return "—";
   }
@@ -2326,7 +2171,7 @@
 
     const teamHeadingEls = Array.from(document.querySelectorAll("h1, h2, h3, h4, strong, div, span, p")).filter(
       (el) => {
-        if (el.closest(`#${BAR_ID}`) || el.closest(`#${WRAPPER_ID}`) || el.id === SUB_TEAM_ROW_ID) return false;
+        if (el.closest(`#${BAR_ID}`) \vert{}\vert{} el.closest(`#${WRAPPER_ID}`) || el.id === SUB_TEAM_ROW_ID) return false;
         const txt = (el.textContent || "").trim();
         return /^team\s+/i.test(txt) && txt.length <= 40 && el.children.length === 0;
       }
@@ -2387,7 +2232,7 @@
 
     const allEls = Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, strong, div, span, p, td, th"));
     const matches = allEls.filter((el) => {
-      if (el.closest(`#${BAR_ID}`) || el.closest(`#${WRAPPER_ID}`) || el.id === SUB_TEAM_ROW_ID) return false;
+      if (el.closest(`#${BAR_ID}`) \vert{}\vert{} el.closest(`#${WRAPPER_ID}`) || el.id === SUB_TEAM_ROW_ID) return false;
       if (el.offsetHeight <= 0 || el.offsetWidth <= 0) return false;
       const txt = (el.textContent || "").trim().toLowerCase();
       if (!txt) return false;
@@ -2429,101 +2274,7 @@
   }
 
   function scrollToTeamSection(teamName, chipEl) {
-    document.querySelectorAll(`#${BAR_ID} .hni-team-chip`).forEach((c) => c.classList.remove("is-active"));
-    if (chipEl) chipEl.classList.add("is-active");
-
-    const target = findTeamTargetElement(teamName);
-    if (!target) return;
-
-    isScrollingProgrammatically = true;
-    const scroller = findScrollableContainer(target);
-
-    if (scroller) {
-      const scrollerRect = scroller.getBoundingClientRect();
-      const targetRect = target.getBoundingClientRect();
-      const targetTop = scroller.scrollTop + (targetRect.top - scrollerRect.top) - 10;
-      scroller.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
-    } else {
-      const y = target.getBoundingClientRect().top + window.scrollY - 80;
-      window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
-    }
-
-    target.classList.add("hni-team-target-highlight");
-    setTimeout(() => {
-      target.classList.remove("hni-team-target-highlight");
-      isScrollingProgrammatically = false;
-    }, 900);
-  }
-
-  function renderTeamKpiQuickBar() {
-    if (isScrollingProgrammatically) return;
-    injectQuickBarStyles();
-
-    const { kpiTitle, headerRow } = findKpiTitleAndHeaderRow();
-    if (!headerRow || !headerRow.parentElement) return;
-
-    const items = collectTeamKpiItems();
-    const signature = items.map((x) => `${x.name}:${x.pct.toFixed(2)}`).join("|");
-    let bar = document.getElementById(BAR_ID);
-
-    if (!bar) {
-      bar = document.createElement("div");
-      bar.id = BAR_ID;
-      bar.setAttribute("role", "navigation");
-      bar.setAttribute("aria-label", "KPI tổng quan các team");
-      lastRenderSignature = "";
-    }
-
-    setupTwoRowHeader(headerRow, kpiTitle, bar);
-
-    if (items.length > 0 && (signature !== lastRenderSignature || bar.children.length !== items.length)) {
-      lastRenderSignature = signature;
-      const activeName = (bar.querySelector(".hni-team-chip.is-active .hni-team-chip-name")?.textContent || "").trim();
-
-      bar.innerHTML = "";
-      items.forEach((item) => {
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "hni-team-chip" + (activeName === item.name ? " is-active" : "");
-        chip.title = `${item.name} — ${formatPercentText(item.pct)}`;
-
-        const nameSpan = document.createElement("span");
-        nameSpan.className = "hni-team-chip-name";
-        nameSpan.textContent = item.name;
-
-        const pctSpan = document.createElement("span");
-        pctSpan.className = "hni-team-chip-pct";
-        pctSpan.textContent = formatPercentText(item.pct);
-
-        chip.appendChild(nameSpan);
-        chip.appendChild(pctSpan);
-        chip.addEventListener("click", () => scrollToTeamSection(item.name, chip));
-        bar.appendChild(chip);
-      });
-    }
-
-    syncRowBelowTtDvkh(items);
-  }
-
-  function scheduleInitialSync() {
-    renderTeamKpiQuickBar();
-    setTimeout(renderTeamKpiQuickBar, 300);
-    setTimeout(renderTeamKpiQuickBar, 1000);
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", scheduleInitialSync);
-  } else {
-    scheduleInitialSync();
-  }
-
-  let debounceTimer = null;
-  const observer = new MutationObserver((mutations) => {
-    const isSelfChange = mutations.every((m) => {
-      const t = m.target;
-      if (!(t instanceof Element)) return false;
-      return (
-        Boolean(t.closest(`#${WRAPPER_ID}`)) ||
+    document.querySelectorAll(`#${BAR_ID} .hni-team-chip`).forEach((c) => c.classList.remove("is-active")); if (chipEl) chipEl.classList.add("is-active");  const target = findTeamTargetElement(teamName); if (!target) return;  isScrollingProgrammatically = true; const scroller = findScrollableContainer(target);  if (scroller) { const scrollerRect = scroller.getBoundingClientRect(); const targetRect = target.getBoundingClientRect(); const targetTop = scroller.scrollTop + (targetRect.top - scrollerRect.top) - 10; scroller.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" }); } else { const y = target.getBoundingClientRect().top + window.scrollY - 80; window.scrollTo({ top: Math.max(0, y), behavior: "smooth" }); }  target.classList.add("hni-team-target-highlight"); setTimeout(() => { target.classList.remove("hni-team-target-highlight"); isScrollingProgrammatically = false; }, 900); }  function renderTeamKpiQuickBar() { if (isScrollingProgrammatically) return; injectQuickBarStyles();  const { kpiTitle, headerRow } = findKpiTitleAndHeaderRow(); if (!headerRow \vert{}\vert{} !headerRow.parentElement) return;  const items = collectTeamKpiItems(); const signature = items.map((x) => `${x.name}:${x.pct.toFixed(2)}`).join("\vert{}"); let bar = document.getElementById(BAR_ID);  if (!bar) { bar = document.createElement("div"); bar.id = BAR_ID; bar.setAttribute("role", "navigation"); bar.setAttribute("aria-label", "KPI tổng quan các team"); lastRenderSignature = ""; }  setupTwoRowHeader(headerRow, kpiTitle, bar);  if (items.length > 0 && (signature !== lastRenderSignature \vert{}\vert{} bar.children.length !== items.length)) { lastRenderSignature = signature; const activeName = (bar.querySelector(".hni-team-chip.is-active .hni-team-chip-name")?.textContent \vert{}\vert{} "").trim();  bar.innerHTML = ""; items.forEach((item) => { const chip = document.createElement("button"); chip.type = "button"; chip.className = "hni-team-chip" + (activeName === item.name ? " is-active" : ""); chip.title = `${item.name} — ${formatPercentText(item.pct)}`;  const nameSpan = document.createElement("span"); nameSpan.className = "hni-team-chip-name"; nameSpan.textContent = item.name;  const pctSpan = document.createElement("span"); pctSpan.className = "hni-team-chip-pct"; pctSpan.textContent = formatPercentText(item.pct);  chip.appendChild(nameSpan); chip.appendChild(pctSpan); chip.addEventListener("click", () => scrollToTeamSection(item.name, chip)); bar.appendChild(chip); }); }  syncRowBelowTtDvkh(items); }  function scheduleInitialSync() { renderTeamKpiQuickBar(); setTimeout(renderTeamKpiQuickBar, 300); setTimeout(renderTeamKpiQuickBar, 1000); setTimeout(renderTeamKpiQuickBar, 2200); }  if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", scheduleInitialSync); } else { scheduleInitialSync(); }  let debounceTimer = null; const observer = new MutationObserver((mutations) => { const isSelfChange = mutations.every((m) => { const t = m.target; if (!(t instanceof Element)) return false; return ( Boolean(t.closest(`#${WRAPPER_ID}`)) ||
         t.id === SUB_TEAM_ROW_ID ||
         t.classList.contains("hni-team-target-highlight")
       );
