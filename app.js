@@ -1254,12 +1254,14 @@
         border-color: #2563eb;
         color: #ffffff;
       }
-      .hni-solo-btn--summary {
-        margin-left: 10px;
-      }
-      .hni-solo-btn--kpi {
-        margin-right: 8px;
-      }
+     .hni-solo-btn--summary {
+  margin-left: 8px;
+  margin-right: auto;
+}
+.hni-solo-btn--kpi {
+  margin-left: auto;
+  margin-right: 6px;
+}
     `;
     document.head.appendChild(style);
   }
