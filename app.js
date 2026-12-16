@@ -1998,8 +1998,7 @@
   let isApplyingDom = false;
 
   function getCurrentMonthTag() {
-    const m = new Date().getMonth() + 1;
-    return `T${m}`;
+    return "T" + (new Date().getMonth() + 1);
   }
 
   function injectQuickBarStyles() {
@@ -2022,7 +2021,7 @@
         flex-direction: row !important;
         align-items: center !important;
         justify-content: space-between !important;
-        gap: 10px !important;
+        gap: 12px !important;
         flex-wrap: nowrap !important;
         width: 100% !important;
         box-sizing: border-box !important;
@@ -2030,7 +2029,7 @@
       .hni-kpi-top-left {
         display: inline-flex !important;
         align-items: center !important;
-        gap: 10px !important;
+        gap: 12px !important;
         min-width: 0 !important;
         flex: 1 1 auto !important;
       }
@@ -2038,9 +2037,11 @@
         white-space: nowrap !important;
         flex-shrink: 0 !important;
         font-weight: 700 !important;
+        margin-right: 4px !important;
       }
       .hni-kpi-top-left input {
         max-width: 220px !important;
+        min-width: 150px !important;
         width: 100% !important;
       }
       .hni-kpi-top-right {
@@ -2115,15 +2116,16 @@
       }
       #${SUB_TEAM_ROW_ID} {
         display: block !important;
-        position: relative !important;
-        z-index: 2 !important;
         width: 100% !important;
         box-sizing: border-box !important;
-        margin: 6px 0 6px 0 !important;
-        padding: 2px 0 !important;
-        font-size: 14px !important;
+        margin: 6px 0 4px 0 !important;
+        padding: 4px 8px !important;
+        font-size: 13.5px !important;
         font-weight: 700 !important;
         color: #0f172a !important;
+        background: #f8fafc !important;
+        border-left: 3px solid #2563eb !important;
+        border-radius: 4px !important;
         line-height: 1.35 !important;
       }
       .hni-team-target-highlight {
@@ -2143,7 +2145,7 @@
     });
     if (!kpiTitle) return { kpiTitle: null, headerRow: null };
 
-    const desiredTitle = `KPI TT DVKH ${getCurrentMonthTag()}`;
+    const desiredTitle = "KPI TT DVKH " + getCurrentMonthTag();
     if ((kpiTitle.textContent || "").trim() !== desiredTitle) {
       kpiTitle.textContent = desiredTitle;
     }
@@ -2239,32 +2241,32 @@
     );
   }
 
-  function findSafeBlockAfterBanner(firstTable) {
+  function findBannerContainerAboveTable(firstTable) {
     if (!firstTable) return null;
     const tableRect = firstTable.getBoundingClientRect();
 
     const bannerLeaf = Array.from(document.querySelectorAll("div, span, p, h1, h2, h3, h4, strong, b, td, th")).find(
       (el) => {
         if (el.id === WRAPPER_ID || el.id === BAR_ID || el.id === SUB_TEAM_ROW_ID) return false;
-        if (el.closest(`#${WRAPPER_ID}`) || el.closest(`#${BAR_ID}`)) return false;
+        if (el.closest("#" + WRAPPER_ID) || el.closest("#" + BAR_ID)) return false;
         if (el.contains(firstTable) || el.children.length > 0) return false;
         const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
         if (!/^TT\s*DVKH(\s*T\d{1,2})?$/i.test(txt) || txt.length > 25) return false;
         const r = el.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && r.bottom <= tableRect.top + 20 && tableRect.top - r.bottom <= 160;
+        return r.width > 0 && r.height > 0 && r.bottom <= tableRect.top + 24 && tableRect.top - r.bottom <= 180;
       }
     );
 
     if (!bannerLeaf) return null;
 
     let curr = bannerLeaf;
-    while (curr && curr !== document.body && curr !== document.documentElement) {
+    while (curr && curr.parentElement && curr.parentElement !== document.body) {
       const parent = curr.parentElement;
       if (
-        parent &&
         !TABLE_STRUCT_TAGS.has(curr.tagName) &&
         !TABLE_STRUCT_TAGS.has(parent.tagName) &&
-        !curr.contains(firstTable)
+        !curr.contains(firstTable) &&
+        parent.contains(firstTable)
       ) {
         return curr;
       }
@@ -2289,7 +2291,7 @@
       subRow.textContent = teamTitleText;
     }
 
-    const bannerBlock = findSafeBlockAfterBanner(firstTable);
+    const bannerBlock = findBannerContainerAboveTable(firstTable);
     if (bannerBlock && bannerBlock.parentElement) {
       if (subRow.parentElement !== bannerBlock.parentElement || subRow.previousElementSibling !== bannerBlock) {
         bannerBlock.insertAdjacentElement("afterend", subRow);
@@ -2320,7 +2322,7 @@
 
   function formatPercentText(pctNum) {
     if (typeof pctNum === "number" && Number.isFinite(pctNum)) {
-      return `${pctNum.toFixed(2).replace(".", ",")}%`;
+      return pctNum.toFixed(2).replace(".", ",") + "%";
     }
     return "—";
   }
@@ -2360,7 +2362,7 @@
 
     const teamHeadingEls = Array.from(document.querySelectorAll("h1, h2, h3, h4, strong, div, span, p")).filter(
       (el) => {
-        if (el.closest(`#${BAR_ID}`) || el.closest(`#${WRAPPER_ID}`) || el.id === SUB_TEAM_ROW_ID) return false;
+        if (el.closest("#" + BAR_ID) || el.closest("#" + WRAPPER_ID) || el.id === SUB_TEAM_ROW_ID) return false;
         const txt = (el.textContent || "").trim();
         return /^team\s+/i.test(txt) && txt.length <= 40 && el.children.length === 0;
       }
@@ -2421,7 +2423,7 @@
 
     const allEls = Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, strong, div, span, p, td, th"));
     const matches = allEls.filter((el) => {
-      if (el.closest(`#${BAR_ID}`) || el.closest(`#${WRAPPER_ID}`) || el.id === SUB_TEAM_ROW_ID) return false;
+      if (el.closest("#" + BAR_ID) || el.closest("#" + WRAPPER_ID) || el.id === SUB_TEAM_ROW_ID) return false;
       if (el.offsetHeight <= 0 || el.offsetWidth <= 0) return false;
       const txt = (el.textContent || "").trim().toLowerCase();
       if (!txt) return false;
@@ -2463,7 +2465,7 @@
   }
 
   function scrollToTeamSection(teamName, chipEl) {
-    document.querySelectorAll(`#${BAR_ID} .hni-team-chip`).forEach((c) => c.classList.remove("is-active"));
+    document.querySelectorAll("#" + BAR_ID + " .hni-team-chip").forEach((c) => c.classList.remove("is-active"));
     if (chipEl) chipEl.classList.add("is-active");
 
     const target = findTeamTargetElement(teamName);
@@ -2499,7 +2501,7 @@
       if (!headerRow || !headerRow.parentElement) return;
 
       const items = collectTeamKpiItems();
-      const signature = items.map((x) => `${x.name}:${x.pct.toFixed(2)}`).join("|");
+      const signature = items.map((x) => x.name + ":" + x.pct.toFixed(2)).join("|");
       let bar = document.getElementById(BAR_ID);
 
       if (!bar) {
@@ -2521,7 +2523,7 @@
           const chip = document.createElement("button");
           chip.type = "button";
           chip.className = "hni-team-chip" + (activeName === item.name ? " is-active" : "");
-          chip.title = `${item.name} — ${formatPercentText(item.pct)}`;
+          chip.title = item.name + " — " + formatPercentText(item.pct);
 
           const nameSpan = document.createElement("span");
           nameSpan.className = "hni-team-chip-name";
@@ -2565,7 +2567,7 @@
       const t = m.target;
       if (!(t instanceof Element)) return false;
       return (
-        Boolean(t.closest(`#${WRAPPER_ID}`)) ||
+        Boolean(t.closest("#" + WRAPPER_ID)) ||
         t.id === SUB_TEAM_ROW_ID ||
         t.classList.contains("hni-team-target-highlight")
       );
@@ -2573,7 +2575,7 @@
     if (isSelfChange) return;
 
     clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(renderTeamKpiQuickBar, 200);
+    debounceTimer = setTimeout(renderTeamKpiQuickBar, 250);
   });
   observer.observe(document.body, {
     childList: true,
