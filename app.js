@@ -1216,3 +1216,158 @@
   loadData(false);
   setupAutoTimer();
 })();
+
+(function initSheetQuickLinksWidget() {
+  const DEFAULT_SCHEDULE_URL =
+    "https://docs.google.com/spreadsheets/d/1ct8owykbsFzzlvjBHAPk_I44tr9bSbGB5KI4d5jJixo/edit";
+  const DEFAULT_KPI_URL =
+    "https://docs.google.com/spreadsheets/d/14wFFyVgfW6vbG_4juvl-YWbFIOi3ZrtAHykG0iZPmt4/edit";
+
+  let currentScheduleUrl = DEFAULT_SCHEDULE_URL;
+  let currentKpiUrl = DEFAULT_KPI_URL;
+
+  function injectStyles() {
+    if (document.getElementById("hni-sheet-link-group-style")) return;
+    const style = document.createElement("style");
+    style.id = "hni-sheet-link-group-style";
+    style.textContent = `
+      .hni-sheet-link-group {
+        display: inline-flex;
+        align-items: center;
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+        background: #f8fafc;
+        padding: 2px;
+        gap: 2px;
+        margin-left: 10px;
+        vertical-align: middle;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+      }
+      .hni-sheet-link-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 4px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.25;
+        color: #1e293b;
+        text-decoration: none;
+        border-radius: 7px;
+        white-space: nowrap;
+        transition: background-color 0.15s ease, color 0.15s ease;
+      }
+      .hni-sheet-link-btn:hover {
+        background: #2563eb;
+        color: #ffffff;
+      }
+      .hni-sheet-link-divider {
+        width: 1px;
+        height: 14px;
+        background: #cbd5e1;
+        flex-shrink: 0;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function createButtonGroupElement(slotId) {
+    const wrap = document.createElement("div");
+    wrap.className = "hni-sheet-link-group";
+    wrap.setAttribute("data-sheet-nav", slotId);
+
+    const btnSchedule = document.createElement("a");
+    btnSchedule.className = "hni-sheet-link-btn";
+    btnSchedule.setAttribute("data-role", "schedule-link");
+    btnSchedule.href = currentScheduleUrl;
+    btnSchedule.target = "_blank";
+    btnSchedule.rel = "noopener noreferrer";
+    btnSchedule.textContent = "Lịch làm";
+
+    const divider = document.createElement("span");
+    divider.className = "hni-sheet-link-divider";
+
+    const btnKpi = document.createElement("a");
+    btnKpi.className = "hni-sheet-link-btn";
+    btnKpi.setAttribute("data-role", "kpi-link");
+    btnKpi.href = currentKpiUrl;
+    btnKpi.target = "_blank";
+    btnKpi.rel = "noopener noreferrer";
+    btnKpi.textContent = "Bảng KPI";
+
+    wrap.appendChild(btnSchedule);
+    wrap.appendChild(divider);
+    wrap.appendChild(btnKpi);
+    return wrap;
+  }
+
+  function findHeadingElementByText(exactText) {
+    const target = exactText.trim().toLowerCase();
+    const candidates = document.querySelectorAll("h1, h2, h3, h4, strong, span, div");
+    for (const el of candidates) {
+      if (el.children.length > 0) continue;
+      if ((el.textContent || "").trim().toLowerCase() === target) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function mountButtons() {
+    injectStyles();
+
+    if (!document.querySelector('[data-sheet-nav="summary"]')) {
+      const summaryTitle = findHeadingElementByText("Tổng hợp");
+      if (summaryTitle && summaryTitle.parentElement) {
+        summaryTitle.insertAdjacentElement("afterend", createButtonGroupElement("summary"));
+      }
+    }
+
+    if (!document.querySelector('[data-sheet-nav="kpi"]')) {
+      const kpiTitle = findHeadingElementByText("KPI TT DVKH");
+      if (kpiTitle && kpiTitle.parentElement) {
+        const searchInput = kpiTitle.parentElement.querySelector("input");
+        if (searchInput) {
+          searchInput.insertAdjacentElement("afterend", createButtonGroupElement("kpi"));
+        } else {
+          kpiTitle.insertAdjacentElement("afterend", createButtonGroupElement("kpi"));
+        }
+      }
+    }
+
+    refreshButtonHrefs();
+  }
+
+  function refreshButtonHrefs() {
+    document.querySelectorAll('[data-role="schedule-link"]').forEach((el) => {
+      el.setAttribute("href", currentScheduleUrl);
+    });
+    document.querySelectorAll('[data-role="kpi-link"]').forEach((el) => {
+      el.setAttribute("href", currentKpiUrl);
+    });
+  }
+
+  window.updateHniSheetLinks = function (metaOrData) {
+    if (metaOrData && typeof metaOrData === "object") {
+      if (metaOrData.scheduleUrl) currentScheduleUrl = String(metaOrData.scheduleUrl);
+      if (metaOrData.sheetUrl) currentKpiUrl = String(metaOrData.sheetUrl);
+    }
+    mountButtons();
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mountButtons);
+  } else {
+    mountButtons();
+  }
+
+  const observer = new MutationObserver(() => {
+    if (
+      !document.querySelector('[data-sheet-nav="summary"]') ||
+      !document.querySelector('[data-sheet-nav="kpi"]')
+    ) {
+      mountButtons();
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+})();
