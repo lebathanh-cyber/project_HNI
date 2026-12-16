@@ -1966,3 +1966,585 @@
   observer.observe(document.body, { childList: true, subtree: true });
 })();
 
+// === THANH TỔNG QUAN % KPI CÁC TEAM (2 HÀNG + 1 HÀNG TÊN TEAM NGAY DƯỚI "TT DVKH T12") ===
+(function initTeamKpiQuickBar() {
+  const BAR_ID = "hniTeamKpiQuickBar";
+  const STYLE_ID = "hni-team-kpi-quickbar-style";
+  const WRAPPER_ID = "hniKpiStackWrapper";
+  const SUB_TEAM_ROW_ID = "hniSubTeamNameRow";
+
+  const FALLBACK_TEAMS = [
+    { name: "Team DNG1 Đại", pct: 60.1 },
+    { name: "Team DNG3 Ngọc", pct: 56.9 },
+    { name: "Team CTO Nhựt", pct: 56.64 },
+    { name: "Team DNG2 Nhiệm", pct: 55.36 },
+    { name: "Team SGN2 Yến", pct: 53.0 },
+    { name: "Team SGN1 Thảo", pct: 52.77 },
+    { name: "Team KAT Linh", pct: 53.03 },
+    { name: "Team HNI Thành", pct: 46.09 }
+  ];
+
+  let isScrollingProgrammatically = false;
+  let lastRenderSignature = "";
+
+  function getCurrentMonthTag() {
+    const m = new Date().getMonth() + 1;
+    return `T${m}`;
+  }
+
+  function injectQuickBarStyles() {
+    if (document.getElementById(STYLE_ID)) return;
+    const style = document.createElement("style");
+    style.id = STYLE_ID;
+    style.textContent = `
+      #${WRAPPER_ID} {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: stretch !important;
+        gap: 8px !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+        margin-bottom: 8px !important;
+      }
+      .hni-kpi-top-header-row {
+        display: flex !important;
+        flex-direction: row !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 10px !important;
+        flex-wrap: nowrap !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
+      }
+      .hni-kpi-top-left {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 10px !important;
+        min-width: 0 !important;
+        flex: 1 1 auto !important;
+      }
+      .hni-kpi-title-nowrap {
+        white-space: nowrap !important;
+        flex-shrink: 0 !important;
+        font-weight: 700 !important;
+      }
+      .hni-kpi-top-left input {
+        max-width: 220px !important;
+        width: 100% !important;
+      }
+      .hni-kpi-top-right {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 6px !important;
+        flex-shrink: 0 !important;
+        margin-left: auto !important;
+      }
+      #${BAR_ID} {
+        display: flex !important;
+        flex-direction: row !important;
+        align-items: stretch !important;
+        justify-content: space-between !important;
+        gap: 6px !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      .hni-team-chip {
+        flex: 1 1 0;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        padding: 6px 4px;
+        border-radius: 9px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #1e293b;
+        font-size: 11.5px;
+        line-height: 1.2;
+        cursor: pointer;
+        user-select: none;
+        transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+      }
+      .hni-team-chip:hover {
+        background: #eff6ff;
+        border-color: #2563eb;
+        color: #1d4ed8;
+      }
+      .hni-team-chip.is-active {
+        background: #2563eb;
+        border-color: #2563eb;
+        color: #ffffff;
+      }
+      .hni-team-chip-name {
+        width: 100%;
+        text-align: center;
+        font-weight: 600;
+        font-size: 11px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .hni-team-chip-pct {
+        font-weight: 700;
+        font-size: 12px;
+        padding: 1.5px 7px;
+        border-radius: 7px;
+        background: rgba(37, 99, 235, 0.1);
+        color: #1d4ed8;
+        white-space: nowrap;
+      }
+      .hni-team-chip.is-active .hni-team-chip-pct {
+        background: rgba(255, 255, 255, 0.22);
+        color: #ffffff;
+      }
+      #${SUB_TEAM_ROW_ID} {
+        display: block !important;
+        position: relative !important;
+        z-index: 2 !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
+        margin: 6px 0 6px 0 !important;
+        padding: 2px 0 !important;
+        font-size: 14px !important;
+        font-weight: 700 !important;
+        color: #0f172a !important;
+        line-height: 1.35 !important;
+      }
+      .hni-team-target-highlight {
+        outline: 2px solid #2563eb !important;
+        outline-offset: 2px;
+        border-radius: 8px;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function findKpiTitleAndHeaderRow() {
+    const kpiTitle = Array.from(document.querySelectorAll("h1, h2, h3, h4, strong, span, div")).find((el) => {
+      if (el.children.length > 0) return false;
+      const t = (el.textContent || "").trim();
+      return /^KPI\s+TT\s+DVKH(\s+T\d{1,2})?$/i.test(t);
+    });
+    if (!kpiTitle) return { kpiTitle: null, headerRow: null };
+
+    const desiredTitle = `KPI TT DVKH ${getCurrentMonthTag()}`;
+    if ((kpiTitle.textContent || "").trim() !== desiredTitle) {
+      kpiTitle.textContent = desiredTitle;
+    }
+    kpiTitle.classList.add("hni-kpi-title-nowrap");
+
+    let headerRow = kpiTitle.parentElement;
+    for (let i = 0; i < 4 && headerRow; i++) {
+      const hasSearch = Boolean(headerRow.querySelector("input"));
+      const hasFilterBtn = Array.from(headerRow.querySelectorAll("button")).some((b) =>
+        /^(tất cả|đạt|kđ)$/i.test((b.textContent || "").trim())
+      );
+      if (hasSearch && hasFilterBtn) {
+        return { kpiTitle, headerRow };
+      }
+      headerRow = headerRow.parentElement;
+    }
+
+    return { kpiTitle, headerRow: kpiTitle.parentElement };
+  }
+
+  function setupTwoRowHeader(headerRow, kpiTitle, bar) {
+    if (!headerRow || !headerRow.parentElement) return;
+
+    const searchInput = headerRow.querySelector("input");
+    const filterBtn = Array.from(headerRow.querySelectorAll("button")).find((b) =>
+      /^(tất cả|đạt|kđ)$/i.test((b.textContent || "").trim())
+    );
+    if (!kpiTitle || !searchInput || !filterBtn) return;
+
+    const parent = headerRow.parentElement;
+    let stack = document.getElementById(WRAPPER_ID);
+    if (!stack) {
+      stack = document.createElement("div");
+      stack.id = WRAPPER_ID;
+      parent.insertBefore(stack, headerRow);
+    } else if (stack.parentElement !== parent) {
+      parent.insertBefore(stack, headerRow);
+    }
+
+    if (headerRow.parentElement !== stack) {
+      stack.appendChild(headerRow);
+    }
+
+    headerRow.classList.add("hni-kpi-top-header-row");
+
+    let leftGroup = headerRow.querySelector(":scope > .hni-kpi-top-left");
+    if (!leftGroup) {
+      leftGroup = document.createElement("div");
+      leftGroup.className = "hni-kpi-top-left";
+      headerRow.insertBefore(leftGroup, headerRow.firstChild);
+    }
+    if (kpiTitle.parentElement !== leftGroup) {
+      leftGroup.appendChild(kpiTitle);
+    }
+    const searchWrap =
+      searchInput.parentElement && searchInput.parentElement !== headerRow && searchInput.parentElement !== leftGroup
+        ? searchInput.parentElement
+        : searchInput;
+    if (searchWrap && searchWrap.parentElement !== leftGroup) {
+      leftGroup.appendChild(searchWrap);
+    }
+
+    const kpiSheetBtn = headerRow.querySelector('[data-sheet-nav="kpi-sheet"]');
+    const filterGroup = filterBtn.parentElement && filterBtn.parentElement !== headerRow ? filterBtn.parentElement : filterBtn;
+
+    let rightGroup = headerRow.querySelector(":scope > .hni-kpi-top-right");
+    if (!rightGroup) {
+      rightGroup = document.createElement("div");
+      rightGroup.className = "hni-kpi-top-right";
+      headerRow.appendChild(rightGroup);
+    }
+    if (kpiSheetBtn && kpiSheetBtn.parentElement !== rightGroup) {
+      rightGroup.appendChild(kpiSheetBtn);
+    }
+    if (filterGroup && filterGroup.parentElement !== rightGroup) {
+      rightGroup.appendChild(filterGroup);
+    }
+
+    if (bar && bar.parentElement !== stack) {
+      stack.appendChild(bar);
+    }
+  }
+
+  function findFirstKpiTable() {
+    const tables = Array.from(document.querySelectorAll("table"));
+    return (
+      tables.find((tbl) => {
+        const rect = tbl.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return false;
+        const txt = (tbl.innerText || "").toUpperCase();
+        return txt.includes("MÃ SỐ") && txt.includes("NHÂN SỰ") && txt.includes("TỔNG KPI");
+      }) || null
+    );
+  }
+
+  function syncRowBelowTtDvkh(items) {
+    const firstTable = findFirstKpiTable();
+    if (!firstTable || !firstTable.parentElement) return null;
+
+    const hniItem = items.find((x) => /hni/i.test(x.name));
+    const teamTitleText = hniItem ? hniItem.name : "Team HNI Thành";
+
+    let subRow = document.getElementById(SUB_TEAM_ROW_ID);
+    if (!subRow) {
+      subRow = document.createElement("div");
+      subRow.id = SUB_TEAM_ROW_ID;
+    }
+    if (subRow.textContent !== teamTitleText) {
+      subRow.textContent = teamTitleText;
+    }
+
+    // Tìm phần tử lá chứa "TT DVKH T12" nằm ngay trên bảng đầu tiên
+    const tableRect = firstTable.getBoundingClientRect();
+    const bannerLeaf = Array.from(document.querySelectorAll("div, span, p, h1, h2, h3, h4, strong, b, td, th")).find(
+      (el) => {
+        if (el.id === WRAPPER_ID || el.id === BAR_ID || el.id === SUB_TEAM_ROW_ID) return false;
+        if (el.closest(`#${WRAPPER_ID}`) || el.closest(`#${BAR_ID}`)) return false;
+        if (el.contains(firstTable) || el.children.length > 0) return false;
+        const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+        if (!/^TT\s*DVKH(\s*T\d{1,2})?$/i.test(txt) || txt.length > 25) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.bottom <= tableRect.top + 12 && tableRect.top - r.bottom <= 120;
+      }
+    );
+
+    if (bannerLeaf && bannerLeaf.parentElement) {
+      // Chèn ngay sau phần tử bao trực tiếp của bannerLeaf (nếu cùng cấp với bảng) hoặc ngay trước bảng
+      const bannerBox =
+        bannerLeaf.parentElement.parentElement === firstTable.parentElement
+          ? bannerLeaf.parentElement
+          : bannerLeaf;
+
+      if (bannerBox.parentElement === firstTable.parentElement) {
+        if (subRow.parentElement !== firstTable.parentElement || subRow.previousElementSibling !== bannerBox) {
+          bannerBox.insertAdjacentElement("afterend", subRow);
+        }
+        return subRow;
+      }
+    }
+
+    if (subRow.parentElement !== firstTable.parentElement || subRow.nextElementSibling !== firstTable) {
+      firstTable.parentElement.insertBefore(subRow, firstTable);
+    }
+
+    return subRow;
+  }
+
+  function parsePercentValue(rawText) {
+    if (!rawText) return null;
+    const match = String(rawText).replace(",", ".").match(/-?\d+(?:\.\d+)?\s*%/);
+    if (!match) return null;
+    const num = parseFloat(match[0].replace("%", "").trim());
+    return Number.isFinite(num) ? num : null;
+  }
+
+  function formatPercentText(pctNum) {
+    if (typeof pctNum === "number" && Number.isFinite(pctNum)) {
+      return `${pctNum.toFixed(2).replace(".", ",")}%`;
+    }
+    return "—";
+  }
+
+  function collectTeamKpiItems() {
+    const itemsMap = new Map();
+
+    const tables = Array.from(document.querySelectorAll("table"));
+    for (const tbl of tables) {
+      const headers = Array.from(tbl.querySelectorAll("thead th, tr:first-child th, tr:first-child td")).map((h) =>
+        (h.textContent || "").trim().toUpperCase()
+      );
+      const hasTeamCol = headers.some((h) => h.includes("TEAM"));
+      const pctColIndex = headers.findIndex(
+        (h) => h.includes("TỶ LỆ ĐẠT") || h.includes("TY LE DAT") || h.includes("TỔNG KPI") || h.includes("KPI") || h.includes("%")
+      );
+
+      if (hasTeamCol && pctColIndex >= 0) {
+        const rows = Array.from(tbl.querySelectorAll("tbody tr")).length
+          ? Array.from(tbl.querySelectorAll("tbody tr"))
+          : Array.from(tbl.querySelectorAll("tr")).slice(1);
+
+        rows.forEach((tr) => {
+          const cells = Array.from(tr.children);
+          if (cells.length <= pctColIndex) return;
+          const teamName = (cells[0].textContent || "").trim();
+          const pctNum = parsePercentValue(cells[pctColIndex].textContent);
+          if (/^team\s+/i.test(teamName) && pctNum !== null) {
+            itemsMap.set(teamName.toLowerCase(), {
+              name: teamName,
+              pct: pctNum
+            });
+          }
+        });
+      }
+    }
+
+    const teamHeadingEls = Array.from(document.querySelectorAll("h1, h2, h3, h4, strong, div, span, p")).filter(
+      (el) => {
+        if (el.closest(`#${BAR_ID}`) || el.closest(`#${WRAPPER_ID}`) || el.id === SUB_TEAM_ROW_ID) return false;
+        const txt = (el.textContent || "").trim();
+        return /^team\s+/i.test(txt) && txt.length <= 40 && el.children.length === 0;
+      }
+    );
+
+    teamHeadingEls.forEach((heading) => {
+      const name = (heading.textContent || "").trim();
+      const key = name.toLowerCase();
+      if (itemsMap.has(key)) return;
+
+      let container = heading.parentElement;
+      let targetTable = null;
+      for (let i = 0; i < 4 && container; i++) {
+        targetTable = container.querySelector("table");
+        if (targetTable) break;
+        container = container.parentElement;
+      }
+      if (!targetTable) return;
+
+      const ths = Array.from(targetTable.querySelectorAll("th")).map((t) => (t.textContent || "").trim().toUpperCase());
+      const kpiIdx = ths.findIndex((t) => t.includes("TỔNG KPI") || t.includes("TONG KPI") || t === "KPI");
+      if (kpiIdx < 0) return;
+
+      const vals = [];
+      targetTable.querySelectorAll("tbody tr").forEach((r) => {
+        if (/tỷ lệ\s*%/i.test((r.textContent || "").trim())) return;
+        const c = r.children[kpiIdx];
+        if (!c) return;
+        const v = parsePercentValue(c.textContent);
+        if (v !== null) vals.push(v);
+      });
+
+      if (vals.length > 0) {
+        const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+        itemsMap.set(key, { name, pct: avg });
+      }
+    });
+
+    if (itemsMap.size < 4) {
+      FALLBACK_TEAMS.forEach((fb) => {
+        const key = fb.name.toLowerCase();
+        if (!itemsMap.has(key)) {
+          itemsMap.set(key, { ...fb });
+        }
+      });
+    }
+
+    return Array.from(itemsMap.values()).sort((a, b) => b.pct - a.pct);
+  }
+
+  function findTeamTargetElement(teamName) {
+    const cleanTarget = teamName.trim().toLowerCase();
+
+    if (cleanTarget.includes("hni")) {
+      const subRow = document.getElementById(SUB_TEAM_ROW_ID);
+      if (subRow) return subRow;
+    }
+
+    const allEls = Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, strong, div, span, p, td, th"));
+    const matches = allEls.filter((el) => {
+      if (el.closest(`#${BAR_ID}`) || el.closest(`#${WRAPPER_ID}`) || el.id === SUB_TEAM_ROW_ID) return false;
+      if (el.offsetHeight <= 0 || el.offsetWidth <= 0) return false;
+      const txt = (el.textContent || "").trim().toLowerCase();
+      if (!txt) return false;
+      const isExactOrPrefix =
+        txt === cleanTarget || txt.startsWith(cleanTarget + " ") || txt.startsWith(cleanTarget + " -");
+      if (!isExactOrPrefix) return false;
+      const inRegionCompare = Boolean(el.closest("table")) && (el.closest("table").innerText || "").includes("RANK");
+      return !inRegionCompare;
+    });
+
+    const leafOrHeading =
+      matches.find((el) => el.children.length === 0 && el.tagName !== "TD") || matches[0] || null;
+
+    if (leafOrHeading) {
+      let box = leafOrHeading.parentElement;
+      for (let i = 0; i < 3 && box; i++) {
+        if (box.querySelector("table") && box.getBoundingClientRect().height >= 90) {
+          return box;
+        }
+        box = box.parentElement;
+      }
+      return leafOrHeading;
+    }
+
+    return null;
+  }
+
+  function findScrollableContainer(el) {
+    let curr = el ? el.parentElement : null;
+    while (curr && curr !== document.body && curr !== document.documentElement) {
+      const st = window.getComputedStyle(curr);
+      const overflowY = st.overflowY;
+      if ((overflowY === "auto" || overflowY === "scroll") && curr.scrollHeight > curr.clientHeight + 30) {
+        return curr;
+      }
+      curr = curr.parentElement;
+    }
+    return null;
+  }
+
+  function scrollToTeamSection(teamName, chipEl) {
+    document.querySelectorAll(`#${BAR_ID} .hni-team-chip`).forEach((c) => c.classList.remove("is-active"));
+    if (chipEl) chipEl.classList.add("is-active");
+
+    const target = findTeamTargetElement(teamName);
+    if (!target) return;
+
+    isScrollingProgrammatically = true;
+    const scroller = findScrollableContainer(target);
+
+    if (scroller) {
+      const scrollerRect = scroller.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const targetTop = scroller.scrollTop + (targetRect.top - scrollerRect.top) - 10;
+      scroller.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+    } else {
+      const y = target.getBoundingClientRect().top + window.scrollY - 80;
+      window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+    }
+
+    target.classList.add("hni-team-target-highlight");
+    setTimeout(() => {
+      target.classList.remove("hni-team-target-highlight");
+      isScrollingProgrammatically = false;
+    }, 900);
+  }
+
+  function renderTeamKpiQuickBar() {
+    if (isScrollingProgrammatically) return;
+    try {
+      injectQuickBarStyles();
+
+      const { kpiTitle, headerRow } = findKpiTitleAndHeaderRow();
+      if (!headerRow || !headerRow.parentElement) return;
+
+      const items = collectTeamKpiItems();
+      const signature = items.map((x) => `${x.name}:${x.pct.toFixed(2)}`).join("|");
+      let bar = document.getElementById(BAR_ID);
+
+      if (!bar) {
+        bar = document.createElement("div");
+        bar.id = BAR_ID;
+        bar.setAttribute("role", "navigation");
+        bar.setAttribute("aria-label", "KPI tổng quan các team");
+        lastRenderSignature = "";
+      }
+
+      setupTwoRowHeader(headerRow, kpiTitle, bar);
+
+      if (items.length > 0 && (signature !== lastRenderSignature || bar.children.length !== items.length)) {
+        lastRenderSignature = signature;
+        const activeName = (bar.querySelector(".hni-team-chip.is-active .hni-team-chip-name")?.textContent || "").trim();
+
+        bar.innerHTML = "";
+        items.forEach((item) => {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "hni-team-chip" + (activeName === item.name ? " is-active" : "");
+          chip.title = `${item.name} — ${formatPercentText(item.pct)}`;
+
+          const nameSpan = document.createElement("span");
+          nameSpan.className = "hni-team-chip-name";
+          nameSpan.textContent = item.name;
+
+          const pctSpan = document.createElement("span");
+          pctSpan.className = "hni-team-chip-pct";
+          pctSpan.textContent = formatPercentText(item.pct);
+
+          chip.appendChild(nameSpan);
+          chip.appendChild(pctSpan);
+          chip.addEventListener("click", () => scrollToTeamSection(item.name, chip));
+          bar.appendChild(chip);
+        });
+      }
+
+      syncRowBelowTtDvkh(items);
+    } catch (_) {}
+  }
+
+  function scheduleInitialSync() {
+    renderTeamKpiQuickBar();
+    setTimeout(renderTeamKpiQuickBar, 400);
+    setTimeout(renderTeamKpiQuickBar, 1200);
+    setTimeout(renderTeamKpiQuickBar, 2500);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", scheduleInitialSync);
+  } else {
+    scheduleInitialSync();
+  }
+
+  let debounceTimer = null;
+  const observer = new MutationObserver((mutations) => {
+    const isSelfChange = mutations.every((m) => {
+      const t = m.target;
+      if (!(t instanceof Element)) return false;
+      return (
+        Boolean(t.closest(`#${WRAPPER_ID}`)) ||
+        t.id === SUB_TEAM_ROW_ID ||
+        t.classList.contains("hni-team-target-highlight")
+      );
+    });
+    if (isSelfChange || isScrollingProgrammatically) return;
+
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(renderTeamKpiQuickBar, 200);
+  });
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["class"]
+  });
+})();
