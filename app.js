@@ -2552,6 +2552,7 @@
 // === CỘT QC (ĐẾM SỐ LẦN LỖI TRONG THÁNG THỰC TẾ TỪ SHEET DATA QC) ===
 (function initQcErrorColumn() {
   const QC_SHEET_ID = "1gHpj0I0NrOgpAzANSQWKmviPAXAeR2ivpZqoCAEJG3I";
+  const QC_SHEET_NAME = "Data";
   const QC_STYLE_ID = "hni-qc-col-style";
 
   let qcByMs = new Map();
@@ -2586,36 +2587,45 @@
   }
 
   function normalizeMs(val) {
-    return String(val || "").replace(/\.0$/, "").trim();
+    const s = String(val ?? "").replace(/\.0$/, "").trim();
+    const digits = s.replace(/[^0-9]/g, "");
+    return digits || s;
   }
 
-  function isSameMonthValue(monthRaw, m, y) {
-    if (monthRaw === null || monthRaw === undefined) return false;
-
-    // Nếu Google Sheets / gviz trả về Date object hoặc chuỗi Date(YYYY,M,D)
-    if (monthRaw instanceof Date && !isNaN(monthRaw.getTime())) {
-      return monthRaw.getMonth() + 1 === m && monthRaw.getFullYear() === y;
+  function cellText(cell) {
+    if (!cell) return "";
+    if (cell.f !== undefined && cell.f !== null && String(cell.f).trim() !== "") {
+      return String(cell.f).trim();
     }
-    const rawStr = String(monthRaw).trim();
-    const gvizDateMatch = rawStr.match(/^Date\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,\s*(\d{1,2})\s*\)$/i);
-    if (gvizDateMatch) {
-      const py = parseInt(gvizDateMatch[1], 10);
-      const pm0 = parseInt(gvizDateMatch[2], 10); // gviz month is 0-based
-      return py === y && pm0 + 1 === m;
+    if (cell.v !== undefined && cell.v !== null) {
+      return String(cell.v).trim();
     }
+    return "";
+  }
 
-    const norm = rawStr.replace(/\s+/g, " ").toLowerCase();
-    if (!norm || norm === "tháng") return false;
+  function isSameMonthCell(cell, m, y) {
+    if (!cell) return false;
+    const candidates = [];
+    if (cell.f !== undefined && cell.f !== null) candidates.push(cell.f);
+    if (cell.v !== undefined && cell.v !== null) candidates.push(cell.v);
 
-    const key = `${m}/${y}`;
-    const prefix = `tháng ${m}/${y}`;
-    if (norm === prefix || norm === key || norm.endsWith(" " + key)) {
-      return true;
+    for (const raw of candidates) {
+      if (raw instanceof Date && !isNaN(raw.getTime())) {
+        if (raw.getMonth() + 1 === m && raw.getFullYear() === y) return true;
+      }
+      const rawStr = String(raw).trim();
+      const gvizDate = rawStr.match(/^Date\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,\s*(\d{1,2})\s*\)$/i);
+      if (gvizDate) {
+        const py = parseInt(gvizDate[1], 10);
+        const pm = parseInt(gvizDate[2], 10) + 1;
+        if (py === y && pm === m) return true;
+      }
+      const norm = rawStr.replace(/\s+/g, " ").toLowerCase();
+      if (!norm || norm === "tháng") continue;
+      const mRegex = new RegExp(`(?:^|[^\\d])0?${m}\\s*\\/\\s*${y}(?:$|[^\\d])`);
+      if (mRegex.test(norm)) return true;
     }
-
-    // Khớp dạng m/yyyy hoặc mm/yyyy bất kỳ chỗ nào trong chuỗi
-    const mRegex = new RegExp(`(?:^|[^\d])0?${m}\s*\/\s*${y}(?:$|[^\d])`);
-    return mRegex.test(norm);
+    return false;
   }
 
   function injectQcStyles() {
@@ -2657,42 +2667,149 @@
     document.head.appendChild(style);
   }
 
-  function parseGvizJson(rawText) {
-    const start = rawText.indexOf("{");
-    const end = rawText.lastIndexOf("}");
-    if (start < 0 || end <= start) return null;
-    return JSON.parse(rawText.slice(start, end + 1));
+  function loadGvizJsonp(sheetName) {
+    return new Promise((resolve, reject) => {
+      const cbName = "__hni_qc_cb_" + Date.now() + "_" + Math.floor(Math.random() * 100000);
+      const script = document.createElement("script");
+      let done = false;
+
+      const cleanup = () => {
+        if (script.parentNode) script.parentNode.removeChild(script);
+        try {
+          delete window[cbName];
+        } catch (e) {
+          window[cbName] = undefined;
+        }
+      };
+
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        cleanup();
+        reject(new Error("Timeout tải Google Sheet Data QC"));
+      }, 15000);
+
+      window[cbName] = (payload) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        cleanup();
+        resolve(payload);
+      };
+
+      const queryPart = sheetName ? `sheet=${encodeURIComponent(sheetName)}&` : "";
+      script.src =
+        `https://docs.google.com/spreadsheets/d/${QC_SHEET_ID}/gviz/tq?` +
+        `${queryPart}tqx=out:json;responseHandler:${cbName}&_=${Date.now()}`;
+      script.async = true;
+      script.onerror = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        cleanup();
+        reject(new Error("Lỗi tải script từ Google Sheet Data QC"));
+      };
+
+      document.head.appendChild(script);
+    });
   }
 
-  function parseRowsFromGviz(json, m, y) {
-    const rows = (json && json.table && json.table.rows) || [];
+  function detectColumns(table) {
+    const cols = (table && table.cols) || [];
+    const rows = (table && table.rows) || [];
+
+    let monthIdx = -1;
+    let msIdx = -1;
+    let nameIdx = -1;
+    let ticketIdx = -1;
+    let contentIdx = -1;
+
+    cols.forEach((c, idx) => {
+      const lbl = normalizeText(c && c.label);
+      if (!lbl) return;
+      if (monthIdx < 0 && lbl.includes("thang")) monthIdx = idx;
+      if (msIdx < 0 && (lbl === "ms" || lbl.includes("ma so") || lbl.includes("ma nv"))) msIdx = idx;
+      if (nameIdx < 0 && (lbl.includes("nhan su") || lbl.includes("ho ten") || lbl === "ten")) nameIdx = idx;
+      if (ticketIdx < 0 && (lbl.includes("ticket") || lbl.includes("phieu") || lbl.includes("ma loi"))) ticketIdx = idx;
+      if (contentIdx < 0 && (lbl.includes("noi dung") || lbl.includes("mo ta") || lbl.includes("chi tiet") || lbl.includes("loi"))) contentIdx = idx;
+    });
+
+    let headerRowIdx = -1;
+    if (monthIdx < 0 || msIdx < 0) {
+      for (let rIdx = 0; rIdx < Math.min(rows.length, 6); rIdx++) {
+        const cells = (rows[rIdx] && rows[rIdx].c) || [];
+        const labels = cells.map((c) => normalizeText(cellText(c)));
+        const foundMonth = labels.findIndex((l) => l === "thang" || l.startsWith("thang "));
+        const foundMs = labels.findIndex((l) => l === "ms" || l.includes("ma so") || l.includes("ma nv"));
+        if (foundMonth >= 0 || foundMs >= 0) {
+          headerRowIdx = rIdx;
+          if (monthIdx < 0 && foundMonth >= 0) monthIdx = foundMonth;
+          if (msIdx < 0 && foundMs >= 0) msIdx = foundMs;
+          if (nameIdx < 0) {
+            nameIdx = labels.findIndex((l) => l.includes("nhan su") || l.includes("ho ten") || l === "ten");
+          }
+          if (ticketIdx < 0) {
+            ticketIdx = labels.findIndex((l) => l.includes("ticket") || l.includes("phieu"));
+          }
+          if (contentIdx < 0) {
+            contentIdx = labels.findIndex((l) => l.includes("noi dung") || l.includes("chi tiet") || l.includes("loi"));
+          }
+          break;
+        }
+      }
+    }
+
+    if (monthIdx < 0) monthIdx = 0;
+    if (msIdx < 0) msIdx = 1;
+    if (nameIdx < 0) nameIdx = 3;
+    if (ticketIdx < 0) ticketIdx = 4;
+    if (contentIdx < 0) contentIdx = 6;
+
+    return { monthIdx, msIdx, nameIdx, ticketIdx, contentIdx, headerRowIdx };
+  }
+
+  function parseGvizTable(json, m, y) {
+    const table = json && json.table;
+    const rows = (table && table.rows) || [];
+    const { monthIdx, msIdx, nameIdx, ticketIdx, contentIdx, headerRowIdx } = detectColumns(table);
+
     const nextByMs = new Map();
     const nextByName = new Map();
     const nextDetailsMs = new Map();
     const nextDetailsName = new Map();
-    let matchedCount = 0;
+    let totalMatchedRows = 0;
 
-    rows.forEach((r) => {
+    rows.forEach((r, rIdx) => {
+      if (rIdx <= headerRowIdx) return;
       const cells = (r && r.c) || [];
-      const monthFormatted = cells[0] && cells[0].f != null ? cells[0].f : "";
-      const monthVal = cells[0] && cells[0].v != null ? cells[0].v : "";
-      const msRaw = cells[1] ? (cells[1].f != null ? cells[1].f : cells[1].v) : "";
-      const nameRaw = cells[3] ? (cells[3].f != null ? cells[3].f : cells[3].v) : "";
-      const ticketRaw = cells[4] ? (cells[4].f != null ? cells[4].f : cells[4].v) : "";
-      const contentRaw = cells[6] ? (cells[6].f != null ? cells[6].f : cells[6].v) : "";
+      if (!cells.length) return;
 
-      const isCurrentMonth =
-        isSameMonthValue(monthFormatted, m, y) || isSameMonthValue(monthVal, m, y);
-      if (!isCurrentMonth) return;
+      // Kiểm tra cột Tháng (hoặc bất kỳ cột nào trên dòng có chứa tháng m/y)
+      const inMonth =
+        isSameMonthCell(cells[monthIdx], m, y) ||
+        cells.some((c) => isSameMonthCell(c, m, y));
+      if (!inMonth) return;
 
-      const ms = normalizeMs(msRaw);
+      // Lấy mã số từ cột MS; nếu cột đó trống, tìm số mã nhân sự 4-5 chữ số trên cùng hàng
+      let ms = normalizeMs(cellText(cells[msIdx]));
+      if (!ms || !/^\d{3,6}$/.test(ms)) {
+        const altCell = cells.find((c, cIdx) => {
+          if (cIdx === monthIdx) return false;
+          const v = normalizeMs(cellText(c));
+          return /^\d{4,5}$/.test(v);
+        });
+        if (altCell) ms = normalizeMs(cellText(altCell));
+      }
+
+      const nameRaw = cellText(cells[nameIdx]);
       const nameNorm = normalizeText(nameRaw);
+
       if (!ms && !nameNorm) return;
 
-      matchedCount++;
-      const noteLine = [String(ticketRaw || "").trim(), String(contentRaw || "").trim()]
-        .filter(Boolean)
-        .join(": ");
+      totalMatchedRows++;
+      const ticketStr = cellText(cells[ticketIdx]);
+      const contentStr = cellText(cells[contentIdx]);
+      const noteLine = [ticketStr, contentStr].filter(Boolean).join(": ");
 
       if (ms) {
         nextByMs.set(ms, (nextByMs.get(ms) || 0) + 1);
@@ -2712,16 +2829,7 @@
       }
     });
 
-    return { matchedCount, nextByMs, nextByName, nextDetailsMs, nextDetailsName };
-  }
-
-  function fetchGvizEndpoint(url) {
-    return fetch(url, { cache: "no-store" })
-      .then((res) => {
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        return res.text();
-      })
-      .then((txt) => parseGvizJson(txt));
+    return { totalMatchedRows, nextByMs, nextByName, nextDetailsMs, nextDetailsName };
   }
 
   function fetchQcCounts() {
@@ -2729,18 +2837,13 @@
     if (isFetching) return;
     isFetching = true;
 
-    const ts = Date.now();
-    // Thử lấy tab mặc định trước, sau đó thử tab "Data" nếu cần
-    const primaryUrl = `https://docs.google.com/spreadsheets/d/${QC_SHEET_ID}/gviz/tq?tqx=out:json&_=${ts}`;
-    const namedUrl = `https://docs.google.com/spreadsheets/d/${QC_SHEET_ID}/gviz/tq?sheet=Data&tqx=out:json&_=${ts}`;
-
-    fetchGvizEndpoint(primaryUrl)
+    loadGvizJsonp(QC_SHEET_NAME)
       .then((json1) => {
-        const res1 = parseRowsFromGviz(json1, m, y);
-        if (res1.matchedCount > 0) return res1;
-        return fetchGvizEndpoint(namedUrl).then((json2) => {
-          const res2 = parseRowsFromGviz(json2, m, y);
-          return res2.matchedCount > 0 ? res2 : res1;
+        const parsed1 = parseGvizTable(json1, m, y);
+        if (parsed1.totalMatchedRows > 0) return parsed1;
+        return loadGvizJsonp("").then((json2) => {
+          const parsed2 = parseGvizTable(json2, m, y);
+          return parsed2.totalMatchedRows > 0 ? parsed2 : parsed1;
         });
       })
       .then((parsed) => {
