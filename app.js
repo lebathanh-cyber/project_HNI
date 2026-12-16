@@ -2320,8 +2320,6 @@
     const tables = Array.from(document.querySelectorAll("table"));
     return (
       tables.find((tbl) => {
-        const rect = tbl.getBoundingClientRect();
-        if (rect.width === 0 || rect.height === 0) return false;
         const txt = (tbl.innerText || "").toUpperCase();
         return txt.includes("MÃ SỐ") && txt.includes("NHÂN SỰ") && txt.includes("TỔNG KPI");
       }) || null
@@ -2333,36 +2331,22 @@
     const firstTeamName = hniItem ? hniItem.name : "Team HNI Thành";
 
     const firstTable = findFirstKpiTable();
-    const stack = document.getElementById(WRAPPER_ID);
+    if (!firstTable || !firstTable.parentElement) return null;
 
-    // Tìm các phần tử hiển thị "TT DVKH T12" (không nằm trong WRAPPER_ID)
-    const allBannerEls = Array.from(document.querySelectorAll("div, span, p, h1, h2, h3, h4, strong, td, th")).filter(
-      (el) => {
-        if (el.closest(`#${WRAPPER_ID}`) || el.id === FORCED_TITLE_ID) return false;
-        const raw = (el.textContent || "").trim();
-        return /^TT\s+DVKH(\s+T\d{1,2})?$/i.test(raw) && raw.length <= 25;
-      }
-    );
-
-    // Chọn phần tử cấp sâu nhất khớp "TT DVKH T12"
-    const leafBanners = allBannerEls.filter((el) => {
-      const hasDeepMatch = Array.from(el.children).some((ch) => {
-        const t = (ch.textContent || "").trim();
-        return /^TT\s+DVKH(\s+T\d{1,2})?$/i.test(t);
-      });
-      return !hasDeepMatch;
+    const scope = firstTable.parentElement.parentElement || document.body;
+    const bannerNodes = Array.from(scope.querySelectorAll("div, span, p, h1, h2, h3, h4, strong")).filter((el) => {
+      if (el.closest(`#${WRAPPER_ID}`) || el.closest("table") || el.id === FORCED_TITLE_ID) return false;
+      if (el.contains(firstTable)) return false;
+      const raw = (el.textContent || "").trim();
+      if (!/^TT\s+DVKH(\s+T\d{1,2})?$/i.test(raw) || raw.length > 25) return false;
+      const hasMatchingChild = Array.from(el.children).some((ch) =>
+        /^TT\s+DVKH(\s+T\d{1,2})?$/i.test((ch.textContent || "").trim())
+      );
+      return !hasMatchingChild;
     });
 
-    let insertAnchor = null;
-    leafBanners.forEach((el) => {
-      if (!insertAnchor && el.parentElement) {
-        insertAnchor = { parent: el.parentElement, beforeEl: el };
-      }
+    bannerNodes.forEach((el) => {
       el.style.setProperty("display", "none", "important");
-      el.style.setProperty("visibility", "hidden", "important");
-      el.style.setProperty("height", "0px", "important");
-      el.style.setProperty("margin", "0px", "important");
-      el.style.setProperty("padding", "0px", "important");
     });
 
     let teamTitleEl = document.getElementById(FORCED_TITLE_ID);
@@ -2373,19 +2357,8 @@
     if (teamTitleEl.textContent !== firstTeamName) {
       teamTitleEl.textContent = firstTeamName;
     }
-
-    if (insertAnchor && insertAnchor.parent) {
-      if (teamTitleEl.parentElement !== insertAnchor.parent || teamTitleEl.nextElementSibling !== insertAnchor.beforeEl) {
-        insertAnchor.parent.insertBefore(teamTitleEl, insertAnchor.beforeEl);
-      }
-    } else if (firstTable && firstTable.parentElement) {
-      if (teamTitleEl.parentElement !== firstTable.parentElement || teamTitleEl.nextElementSibling !== firstTable) {
-        firstTable.parentElement.insertBefore(teamTitleEl, firstTable);
-      }
-    } else if (stack && stack.parentElement) {
-      if (teamTitleEl.parentElement !== stack.parentElement || teamTitleEl.previousElementSibling !== stack) {
-        stack.insertAdjacentElement("afterend", teamTitleEl);
-      }
+    if (teamTitleEl.parentElement !== firstTable.parentElement || teamTitleEl.nextElementSibling !== firstTable) {
+      firstTable.parentElement.insertBefore(teamTitleEl, firstTable);
     }
 
     return teamTitleEl;
@@ -2410,7 +2383,7 @@
 
     const allEls = Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, strong, div, span, p, td, th"));
     const matches = allEls.filter((el) => {
-      if (el.closest(`#${BAR_ID}`) || el.closest(`#${WRAPPER_ID}`) || el.id === FORCED_TITLE_ID) return false;
+      if (el.closest(`#${BAR_ID}`) || el.closest(`#${WRAPPER_ID}`)) return false;
       if (el.offsetHeight <= 0 || el.offsetWidth <= 0) return false;
       const txt = (el.textContent || "").trim().toLowerCase();
       if (!txt) return false;
@@ -2528,16 +2501,10 @@
     replaceFirstTableBannerWithTeamName(items);
   }
 
-  function scheduleInitialSync() {
-    renderTeamKpiQuickBar();
-    setTimeout(renderTeamKpiQuickBar, 300);
-    setTimeout(renderTeamKpiQuickBar, 1000);
-  }
-
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", scheduleInitialSync);
+    document.addEventListener("DOMContentLoaded", renderTeamKpiQuickBar);
   } else {
-    scheduleInitialSync();
+    renderTeamKpiQuickBar();
   }
 
   let debounceTimer = null;
