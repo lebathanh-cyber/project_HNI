@@ -1,811 +1,2739 @@
-const KPI_SHEET_ID = "14wFFyVgfW6vbG_4juvl-YWbFIOi3ZrtAHykG0iZPmt4";
-const SCHEDULE_SHEET_ID = "1ct8owykbsFzzlvjBHAPk_I44tr9bSbGB5KI4d5jJixo";
+(function () {
+  const APPS_SCRIPT_WEB_APP_URL = "https://script.google.com/macros/s/AKfycby0PTjG5Dureb1komzO6FmZljOQ2krq6t9kypiA54scJ5SEvly6XV-lkSncZ-Q5wHdVlA/exec";
+  const STORAGE_SPLIT_KEY = "hni_split_left_width_px_v1";
 
-const PROP_HIDDEN_KPI_TABS = "HIDDEN_KPI_TABS_V1";
-const PROP_ADMIN_PASS_HASH = "ADMIN_PASS_SHA256_V1";
+  let metaState = null;
+  let verifiedPasscode = "";
+  let autoTimer = null;
+  let currentZoomFactor = 1.0;
+  let latestDashboardData = null;
+  let activeEvalFilter = "ALL"; // ALL | DAT | KD
 
-const DEFAULT_ADMIN_PASS_HASH = "8f4563d4a31020e61cd52a322be1ca03d145c3fe8d1cbab36d6f67d2a79bb546";
-const KPI_RIGHT_MAX_COL = 20;
-const EXCLUDED_KPI_COL_INDICES = new Set([15, 16, 17, 18]);
-const KPI_LEVEL_COLUMN_NAME = "Mức";
-const KPI_VALUE_COLUMN_NAME = "Tổng KPI";
+  // --- Gọi API Apps Script qua JSONP (tương thích Vercel / trình duyệt) ---
+  function callBackendApi(action, params, timeoutMs) {
+    const limitMs = timeoutMs || 45000;
 
-// Cột V (index 21, 0-based) đến cột AM (index 38, 0-based)
-const EXTRA_V_TO_AM_START_COL = 22; // 1-based column V = 22
-const EXTRA_V_TO_AM_END_COL = 39;   // 1-based column AM = 39
-
-const TEAM_MEMBERS = [
-  { ms: "8218", line: "82", name: "Lê Bá Thành" },
-  { ms: "8151", line: "81", name: "Lê Huyền Trang" },
-  { ms: "8242", line: "82", name: "Nguyễn Trường Sinh" },
-  { ms: "8263", line: "82", name: "Bùi Quang Linh" },
-  { ms: "8127", line: "81", name: "Phạm Mai Anh" },
-  { ms: "8206", line: "82", name: "Vũ Ngọc Tú" },
-  { ms: "8207", line: "82", name: "Nguyễn Ngọc Thắng" },
-  { ms: "8159", line: "81", name: "Lê Ngọc Anh" },
-  { ms: "8102", line: "81", name: "Nguyễn Thị Thu Hòa" },
-  { ms: "8101", line: "81", name: "Cao Thu Hương" },
-  { ms: "8183", line: "81", name: "Nguyễn Huyền Diệp" },
-  { ms: "8286", line: "82", name: "Phạm Trung Hiếu" },
-  { ms: "8291", line: "82", name: "Phạm Văn Mạnh" },
-  { ms: "8123", line: "81", name: "Nguyễn Thùy Dương" },
-  { ms: "8252", line: "82", name: "Dương Đức Huy" },
-  { ms: "8193", line: "81", name: "Diên Thùy Linh" },
-  { ms: "8228", line: "82", name: "Đặng Huy Hoàng" }
-];
-
-const SHIFT_TAB_NAME = "Ca Trực Team";
-const CACHE_TTL_SECONDS = 300;
-
-function doGet(e) {
-  const params = (e && e.parameter) || {};
-  const action = String(params.action || "").trim();
-  const callback = String(params.callback || "").trim();
-
-  if (!action) {
-    return HtmlService.createTemplateFromFile("Index")
-      .evaluate()
-      .setTitle("HNI Workers - Lê Bá Thành Leader HNI")
-      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
-      .addMetaTag("viewport", "width=device-width, initial-scale=1");
-  }
-
-  let resultPayload;
-  try {
-    if (action === "getTabData") {
-      const forceRefresh = params.forceRefresh === "1" || params.forceRefresh === "true";
-      resultPayload = getTabData(String(params.tabName || ""), forceRefresh);
-    } else if (action === "getInitialMeta") {
-      resultPayload = getInitialMeta();
-    } else if (action === "verifyAdminPasscode") {
-      resultPayload = verifyAdminPasscode(String(params.passcode || ""));
-    } else if (action === "saveHiddenKpiTabs") {
-      let tabsArr = [];
-      try {
-        tabsArr = JSON.parse(String(params.hiddenTabs || "[]"));
-      } catch (parseErr) {
-        tabsArr = [];
+    return new Promise(function (resolve, reject) {
+      if (!APPS_SCRIPT_WEB_APP_URL || APPS_SCRIPT_WEB_APP_URL.indexOf("https://script.google.com/") !== 0) {
+        reject(new Error("Chưa cấu hình APPS_SCRIPT_WEB_APP_URL hợp lệ trong file app.js."));
+        return;
       }
-      resultPayload = saveHiddenKpiTabs(String(params.passcode || ""), tabsArr);
-    } else {
-      throw new Error("Action không hợp lệ: " + action);
-    }
-  } catch (err) {
-    resultPayload = { __error: err && err.message ? err.message : String(err) };
-  }
 
-  const jsonStr = JSON.stringify(resultPayload);
-  if (callback && /^[a-zA-Z0-9_.$]+$/.test(callback)) {
-    return ContentService
-      .createTextOutput(callback + "(" + jsonStr + ");")
-      .setMimeType(ContentService.MimeType.JAVASCRIPT);
-  }
+      const cbName = "__hni_cb_" + Date.now() + "_" + Math.floor(Math.random() * 100000);
+      const url = new URL(APPS_SCRIPT_WEB_APP_URL);
+      url.searchParams.set("action", action);
+      url.searchParams.set("callback", cbName);
 
-  return ContentService
-    .createTextOutput(jsonStr)
-    .setMimeType(ContentService.MimeType.JSON);
-}
-
-function include(filename) {
-  if (!filename || typeof filename !== "string") return "";
-  try {
-    return HtmlService.createHtmlOutputFromFile(filename).getContent();
-  } catch (err) {
-    return "<!-- Cannot include " + filename + ": " + err.message + " -->";
-  }
-}
-
-function sha256Hex_(text) {
-  const digest = Utilities.computeDigest(
-    Utilities.DigestAlgorithm.SHA_256,
-    String(text || ""),
-    Utilities.Charset.UTF_8
-  );
-  return digest
-    .map(b => {
-      const v = b < 0 ? b + 256 : b;
-      return ("0" + v.toString(16)).slice(-2);
-    })
-    .join("");
-}
-
-function getStoredAdminPassHash_() {
-  const props = PropertiesService.getScriptProperties();
-  const savedHash = props.getProperty(PROP_ADMIN_PASS_HASH);
-  return savedHash && savedHash.trim() ? savedHash.trim().toLowerCase() : DEFAULT_ADMIN_PASS_HASH;
-}
-
-function isValidAdminPasscode_(passcode) {
-  const input = String(passcode || "").trim();
-  if (!input) return false;
-  return sha256Hex_(input) === getStoredAdminPassHash_();
-}
-
-function setAdminPasscode(newPlainPassword) {
-  const cleanPass = String(newPlainPassword || "").trim();
-  if (cleanPass.length < 6) {
-    throw new Error("Mật khẩu mới phải có ít nhất 6 ký tự.");
-  }
-  const newHash = sha256Hex_(cleanPass);
-  PropertiesService.getScriptProperties().setProperty(PROP_ADMIN_PASS_HASH, newHash);
-  return "Đã cập nhật hash mật khẩu quản trị thành công.";
-}
-
-function verifyAdminPasscode(passcode) {
-  return isValidAdminPasscode_(passcode);
-}
-
-function getHiddenKpiTabs_() {
-  try {
-    const raw = PropertiesService.getScriptProperties().getProperty(PROP_HIDDEN_KPI_TABS);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.map(String) : [];
-  } catch (e) {
-    return [];
-  }
-}
-
-function getInitialMeta() {
-  const cache = CacheService.getScriptCache();
-  const metaCacheKey = "hni_initial_meta_v1";
-  const cachedMeta = cache.get(metaCacheKey);
-  if (cachedMeta) {
-    try {
-      return JSON.parse(cachedMeta);
-    } catch (e) {}
-  }
-
-  const ss = SpreadsheetApp.openById(KPI_SHEET_ID);
-  const sheets = ss.getSheets();
-
-  const allKpiTabs = sheets
-    .map(s => s.getName())
-    .filter(name => !name.startsWith("_"));
-
-  const hiddenSet = new Set(getHiddenKpiTabs_().filter(name => allKpiTabs.includes(name)));
-  const visibleKpiTabs = allKpiTabs.filter(name => !hiddenSet.has(name));
-
-  const result = {
-    sheetUrl: ss.getUrl(),
-    scheduleUrl: "https://docs.google.com/spreadsheets/d/" + SCHEDULE_SHEET_ID + "/edit",
-    shiftTab: SHIFT_TAB_NAME,
-    allKpiTabs: allKpiTabs,
-    hiddenKpiTabs: Array.from(hiddenSet),
-    visibleKpiTabs: visibleKpiTabs,
-    lastUpdated: Utilities.formatDate(new Date(), "GMT+7", "dd/MM/yyyy HH:mm:ss")
-  };
-
-  try {
-    cache.put(metaCacheKey, JSON.stringify(result), CACHE_TTL_SECONDS);
-  } catch (e) {}
-
-  return result;
-}
-
-function saveHiddenKpiTabs(passcode, hiddenTabs) {
-  if (!isValidAdminPasscode_(passcode)) {
-    throw new Error("Mật khẩu quản trị không đúng.");
-  }
-
-  const ss = SpreadsheetApp.openById(KPI_SHEET_ID);
-  const allKpiTabs = ss.getSheets()
-    .map(s => s.getName())
-    .filter(name => !name.startsWith("_"));
-
-  const requested = Array.isArray(hiddenTabs) ? hiddenTabs.map(String) : [];
-  const validHidden = allKpiTabs.filter(name => requested.includes(name));
-
-  PropertiesService.getScriptProperties().setProperty(
-    PROP_HIDDEN_KPI_TABS,
-    JSON.stringify(validHidden)
-  );
-
-  try {
-    CacheService.getScriptCache().remove("hni_initial_meta_v1");
-  } catch (e) {}
-
-  return getInitialMeta();
-}
-
-function warmupTodayShiftCache() {
-  getInitialMeta();
-  return getTodayTeamShiftAndKpi(true);
-}
-
-function getTabData(tabName, forceRefresh) {
-  return getTodayTeamShiftAndKpi(!!forceRefresh);
-}
-
-function normalizeSlotCode_(raw) {
-  const clean = String(raw || "").trim().toUpperCase().replace(/[^A-Z]/g, "");
-  if (!clean) return "";
-  if (clean === "S" || clean === "CAS" || clean === "SANG") return "S";
-  if (clean === "HCS" || clean === "HC" || clean === "HCSANG" || clean === "HANHCHINHSANG") return "HCS";
-  if (clean === "TR" || clean === "TRUA") return "TR";
-  if (clean === "HCC" || clean === "HCCHIEU" || clean === "HANHCHINHCHIEU") return "HCC";
-  if (clean === "T" || clean === "TOI") return "T";
-  return "";
-}
-
-function locateDayColumnsForDate_(grid, dayNum) {
-  let slotRowIdx = -1;
-  let bestSlotRowMatches = 0;
-
-  for (let r = 0; r < Math.min(grid.length, 10); r++) {
-    let matches = 0;
-    for (let c = 4; c < grid[r].length; c++) {
-      if (normalizeSlotCode_(grid[r][c])) matches++;
-    }
-    if (matches > bestSlotRowMatches) {
-      bestSlotRowMatches = matches;
-      slotRowIdx = r;
-    }
-  }
-
-  let dayRowIdx = -1;
-  let dayStartCol = -1;
-
-  if (slotRowIdx > 0) {
-    for (let c = 4; c < grid[slotRowIdx - 1].length; c++) {
-      const cell = String(grid[slotRowIdx - 1][c] || "").trim();
-      if (/^\d{1,2}$/.test(cell) && String(Number(cell)) === dayNum) {
-        dayRowIdx = slotRowIdx - 1;
-        dayStartCol = c;
-        break;
+      if (params && typeof params === "object") {
+        Object.keys(params).forEach(function (key) {
+          if (params[key] !== undefined && params[key] !== null) {
+            url.searchParams.set(key, String(params[key]));
+          }
+        });
       }
-    }
-  }
 
-  if (dayStartCol === -1) {
-    for (let r = 0; r < Math.min(grid.length, 8); r++) {
-      for (let c = 4; c < grid[r].length; c++) {
-        const cell = String(grid[r][c] || "").trim();
-        if (/^\d{1,2}$/.test(cell) && String(Number(cell)) === dayNum) {
-          dayRowIdx = r;
-          dayStartCol = c;
-          break;
+      let finished = false;
+      const script = document.createElement("script");
+      const timer = setTimeout(function () {
+        if (finished) return;
+        finished = true;
+        cleanup();
+        reject(new Error("Quá thời gian chờ (" + Math.round(limitMs / 1000) + "s) từ Google Apps Script."));
+      }, limitMs);
+
+      function cleanup() {
+        clearTimeout(timer);
+        if (script.parentNode) script.parentNode.removeChild(script);
+        try {
+          delete window[cbName];
+        } catch (e) {
+          window[cbName] = undefined;
         }
       }
-      if (dayStartCol !== -1) break;
-    }
-  }
 
-  if (dayStartCol === -1) {
-    throw new Error("Không tìm thấy cột ngày " + dayNum + " trên bảng lịch trực.");
-  }
-
-  if (slotRowIdx === -1) {
-    for (let r = dayRowIdx; r < Math.min(grid.length, dayRowIdx + 5); r++) {
-      let matches = 0;
-      for (let c = dayStartCol; c < Math.min(grid[r].length, dayStartCol + 6); c++) {
-        if (normalizeSlotCode_(grid[r][c])) matches++;
-      }
-      if (matches > 0) {
-        slotRowIdx = r;
-        break;
-      }
-    }
-  }
-
-  const dayCols = [];
-  const maxScanCol = Math.min(grid[0].length - 1, dayStartCol + 4);
-
-  for (let c = dayStartCol; c <= maxScanCol; c++) {
-    if (c > dayStartCol) {
-      const topVal = String(grid[dayRowIdx][c] || "").trim();
-      if (/^\d{1,2}$/.test(topVal) && String(Number(topVal)) !== dayNum) {
-        break;
-      }
-    }
-    const code = slotRowIdx !== -1 ? normalizeSlotCode_(grid[slotRowIdx][c]) : "";
-    dayCols.push({
-      colIdx: c,
-      slotCode: code
-    });
-  }
-
-  const hcsEntry = dayCols.find(d => d.slotCode === "HCS");
-  if (hcsEntry) {
-    const hcsPos = dayCols.indexOf(hcsEntry);
-    const relMap = {
-      [hcsPos - 1]: "S",
-      [hcsPos]: "HCS",
-      [hcsPos + 1]: "TR",
-      [hcsPos + 2]: "HCC",
-      [hcsPos + 3]: "T"
-    };
-    dayCols.forEach((d, idx) => {
-      if (!d.slotCode && relMap[idx]) d.slotCode = relMap[idx];
-    });
-  } else {
-    const fallbackOrder = ["S", "HCS", "TR", "HCC", "T"];
-    dayCols.forEach((d, idx) => {
-      if (!d.slotCode && fallbackOrder[idx]) d.slotCode = fallbackOrder[idx];
-    });
-  }
-
-  const slotCols = { S: -1, HCS: -1, TR: -1, HCC: -1, T: -1 };
-  dayCols.forEach(d => {
-    if (d.slotCode && slotCols[d.slotCode] === -1) {
-      slotCols[d.slotCode] = d.colIdx;
-    }
-  });
-
-  const dataStartRow = (slotRowIdx !== -1 ? slotRowIdx : dayRowIdx) + 1;
-  return { slotCols, dayCols, dataStartRow };
-}
-
-function findMemberRowInSchedule_(row, msToMember, nameToMember) {
-  for (let c = 0; c < Math.min(row.length, 6); c++) {
-    const val = String(row[c] || "").trim();
-    if (!val) continue;
-    if (msToMember[val]) return msToMember[val].ms;
-
-    const norm = normalizeName_(val);
-    if (nameToMember[norm]) return nameToMember[norm].ms;
-  }
-  return "";
-}
-
-function getTodayTeamShiftAndKpi(forceRefresh) {
-  const now = new Date();
-  const dayNum = String(Number(Utilities.formatDate(now, "GMT+7", "d")));
-  const monthNum = String(Number(Utilities.formatDate(now, "GMT+7", "M")));
-  const monthStr = Utilities.formatDate(now, "GMT+7", "MM");
-  const yearStr = Utilities.formatDate(now, "GMT+7", "yyyy");
-  const fullDateLabel = Utilities.formatDate(now, "GMT+7", "dd/MM/yyyy");
-
-  const cache = CacheService.getScriptCache();
-  const cacheKey = "dashboard_v22_" + yearStr + monthStr + "_" + dayNum;
-
-  if (!forceRefresh) {
-    const cached = cache.get(cacheKey);
-    if (cached) return JSON.parse(cached);
-  }
-
-  const scheduleSS = SpreadsheetApp.openById(SCHEDULE_SHEET_ID);
-  const targetTabPrefix = "Tháng " + monthStr + "/" + yearStr;
-  let scheduleSheet = scheduleSS.getSheetByName(targetTabPrefix);
-  if (!scheduleSheet) {
-    scheduleSheet = scheduleSS.getSheets().find(s => s.getName().includes(monthStr + "/" + yearStr));
-  }
-  if (!scheduleSheet) {
-    throw new Error("Không tìm thấy tab lịch trực '" + targetTabPrefix + "' trong file Lịch Trực.");
-  }
-
-  const lastRow = scheduleSheet.getLastRow();
-  const lastCol = scheduleSheet.getLastColumn();
-  if (lastRow < 5 || lastCol < 5) {
-    throw new Error("Tab lịch trực " + scheduleSheet.getName() + " không đủ dữ liệu.");
-  }
-
-  const grid = scheduleSheet.getRange(1, 1, lastRow, lastCol).getDisplayValues();
-  const { slotCols, dayCols, dataStartRow } = locateDayColumnsForDate_(grid, dayNum);
-
-  const msToMember = {};
-  const nameToMember = {};
-  TEAM_MEMBERS.forEach(m => {
-    msToMember[m.ms] = m;
-    nameToMember[normalizeName_(m.name)] = m;
-  });
-
-  const scheduleByMs = {};
-  for (let r = dataStartRow; r < grid.length; r++) {
-    const matchedMs = findMemberRowInSchedule_(grid[r], msToMember, nameToMember);
-    if (!matchedMs) continue;
-
-    const record = {
-      S: slotCols.S >= 0 ? String(grid[r][slotCols.S] || "").trim() : "",
-      HCS: slotCols.HCS >= 0 ? String(grid[r][slotCols.HCS] || "").trim() : "",
-      TR: slotCols.TR >= 0 ? String(grid[r][slotCols.TR] || "").trim() : "",
-      HCC: slotCols.HCC >= 0 ? String(grid[r][slotCols.HCC] || "").trim() : "",
-      T: slotCols.T >= 0 ? String(grid[r][slotCols.T] || "").trim() : "",
-      allVals: dayCols.map(dc => String(grid[r][dc.colIdx] || "").trim())
-    };
-
-    const hasVal = record.allVals.some(v => v !== "");
-    if (!scheduleByMs[matchedMs] || hasVal) {
-      scheduleByMs[matchedMs] = record;
-    }
-  }
-
-  const hiddenTabsSet = new Set(getHiddenKpiTabs_());
-  const kpiCurrentMonth = buildCurrentMonthKpiSections_(monthNum, monthStr, yearStr, hiddenTabsSet);
-
-  const shiftRows = TEAM_MEMBERS.map(member => {
-    const rawShift = scheduleByMs[member.ms];
-    const shiftItems = formatShiftItems_(rawShift);
-    const normName = normalizeName_(member.name);
-    const levelText = kpiCurrentMonth.levelMap[member.ms] || kpiCurrentMonth.levelMap[normName] || "—";
-    const kpiText = kpiCurrentMonth.kpiMap[member.ms] || kpiCurrentMonth.kpiMap[normName] || "—";
-
-    return {
-      ms: member.ms,
-      line: member.line,
-      name: member.name,
-      level: levelText,
-      shiftItems: shiftItems,
-      kpi: kpiText
-    };
-  });
-
-  const payload = {
-    type: "dashboard_split",
-    dateLabel: fullDateLabel,
-    sheetTabUsed: scheduleSheet.getName(),
-    kpiSourceSheet: kpiCurrentMonth.sourceSheet || ("Tháng " + monthNum + "/" + yearStr),
-    kpiSections: kpiCurrentMonth.sections,
-    shiftRows: shiftRows,
-    extraOverview: kpiCurrentMonth.extraOverview,
-    loadedAt: Utilities.formatDate(new Date(), "GMT+7", "dd/MM/yyyy HH:mm:ss")
-  };
-
-  try {
-    const serialized = JSON.stringify(payload);
-    if (serialized.length < 95000) {
-      cache.put(cacheKey, serialized, CACHE_TTL_SECONDS);
-    }
-  } catch (e) {}
-
-  return payload;
-}
-
-function isOffToken_(val) {
-  const u = String(val || "").trim().toUpperCase();
-  if (!u) return false;
-  return (
-    u === "OFF" ||
-    u === "NKL" ||
-    u === "P" ||
-    /^P(\b|[\s(\-\/])/.test(u) ||
-    u === "PHÉP" ||
-    u === "PHEP" ||
-    u === "NGHỈ" ||
-    u === "NGHI"
-  );
-}
-
-function getDisplayPrefixForSlot_(slotCode) {
-  switch (slotCode) {
-    case "S": return "S";
-    case "HCS": return "hcs";
-    case "HCC": return "hcc";
-    case "TR": return "trưa";
-    case "T": return "T";
-    default: return slotCode;
-  }
-}
-
-function formatShiftItems_(record) {
-  if (!record) return [];
-
-  const order = ["S", "HCS", "HCC", "TR", "T"];
-  const items = [];
-
-  for (let i = 0; i < order.length; i++) {
-    const code = order[i];
-    const val = String(record[code] || "").trim();
-    if (!val) continue;
-    if (isOffToken_(val)) {
-      const upperVal = val.toUpperCase();
-      if (upperVal === "P" || /^P(\b|[\s(\-\/])/.test(upperVal)) {
-        return [{ type: "p", text: "P" }];
-      }
-      const label = upperVal === "PHEP" ? "PHÉP" : (upperVal === "NGHI" ? "NGHỈ" : upperVal);
-      return [{ type: "off", text: label }];
-    }
-    items.push({
-      type: code.toLowerCase(),
-      text: getDisplayPrefixForSlot_(code) + ": " + val
-    });
-  }
-
-  return items;
-}
-
-function isCurrentMonthKpiSheet_(sheetName, monthNum, monthStr, yearStr) {
-  const clean = String(sheetName || "").trim().toLowerCase();
-  if (!clean || clean.startsWith("_")) return false;
-
-  const patterns = [
-    new RegExp("(^|\\b|[^a-z0-9])t" + monthNum + "(\\b|[^0-9]|$)", "i"),
-    new RegExp("(^|\\b|[^a-z0-9])t" + monthStr + "(\\b|[^0-9]|$)", "i"),
-    new RegExp("tháng\\s*0?" + monthNum + "(\\b|[^0-9]|$)", "i"),
-    new RegExp("(^|[^0-9])0?" + monthNum + "\\s*/\\s*" + yearStr + "(\\b|[^0-9]|$)", "i")
-  ];
-
-  return patterns.some(rx => rx.test(clean));
-}
-
-function findColumnIndexByNameOrLetter_(headers, target) {
-  const cleanTarget = String(target || "").trim().toLowerCase();
-  if (!cleanTarget) return -1;
-
-  if (/^[a-z]{1,2}$/i.test(cleanTarget)) {
-    let idx = 0;
-    for (let i = 0; i < cleanTarget.length; i++) {
-      idx = idx * 26 + (cleanTarget.charCodeAt(i) - 96);
-    }
-    return idx - 1;
-  }
-
-  const exactIdx = headers.findIndex(h => String(h || "").trim().toLowerCase() === cleanTarget);
-  if (exactIdx !== -1) return exactIdx;
-
-  return headers.findIndex(h => String(h || "").trim().toLowerCase().includes(cleanTarget));
-}
-
-function filterAndFormatKpiRow_(rawRow, isHeaderRow) {
-  const result = [];
-  for (let c = 0; c < rawRow.length; c++) {
-    if (EXCLUDED_KPI_COL_INDICES.has(c)) continue;
-    let val = String(rawRow[c] || "").trim();
-    if (isHeaderRow && c === 19 && !val) {
-      val = "Hạng";
-    }
-    result.push(val);
-  }
-  return result;
-}
-
-function parsePercentNum_(val) {
-  if (val === null || val === undefined) return 0;
-  const s = String(val).replace("%", "").replace(",", ".").trim();
-  const n = parseFloat(s);
-  return isNaN(n) ? 0 : n;
-}
-
-function extractVtoAmOverviewFromGrid_(fullGrid, maxR, maxC) {
-  if (maxR < 2 || maxC < EXTRA_V_TO_AM_START_COL) {
-    return {
-      title: "So sánh Team 3 miền",
-      headers: [],
-      rows: [],
-      memberChart: [],
-      teamChart: []
-    };
-  }
-
-  const endColIdx = Math.min(maxC, EXTRA_V_TO_AM_END_COL);
-  const subGrid = fullGrid.map(row => row.slice(EXTRA_V_TO_AM_START_COL - 1, endColIdx));
-
-  let tableHeaders = [];
-  const tableRows = [];
-
-  for (let r = 0; r < subGrid.length; r++) {
-    const nonEmpty = subGrid[r].map(c => String(c || "").trim()).filter(Boolean);
-    if (nonEmpty.length >= 4 && nonEmpty.some(c => /^team$/i.test(c))) {
-      let lastNonEmptyCol = subGrid[r].length - 1;
-      while (lastNonEmptyCol >= 0 && !String(subGrid[r][lastNonEmptyCol] || "").trim()) {
-        lastNonEmptyCol--;
-      }
-      tableHeaders = subGrid[r].slice(0, lastNonEmptyCol + 1).map(h => String(h || "").trim());
-
-      for (let k = r + 1; k < subGrid.length; k++) {
-        const rowSlice = subGrid[k].slice(0, lastNonEmptyCol + 1).map(v => String(v || "").trim());
-        const hasAny = rowSlice.some(v => v !== "");
-        if (!hasAny) {
-          if (tableRows.length > 0) break;
-          continue;
-        }
-        const firstVal = rowSlice[0] || "";
-        if (!firstVal || /^(biểu đồ|chart|tỷ lệ slcv)/i.test(firstVal)) {
-          if (tableRows.length > 0) break;
-          continue;
-        }
-        tableRows.push(rowSlice);
-      }
-      break;
-    }
-  }
-
-  const teamChart = tableRows.map(r => ({
-    label: r[0] || "",
-    slcv: parsePercentNum_(r[1]),
-    slkh: parsePercentNum_(r[2]),
-    dat: parsePercentNum_(r[3]),
-    evalText: r[4] || "",
-    rank: r[5] || ""
-  })).filter(item => item.label);
-
-  const memberChart = [];
-  const mainMaxCol = Math.min(maxC, KPI_RIGHT_MAX_COL);
-  const mainData = fullGrid.map(row => row.slice(0, mainMaxCol));
-  let hIdx = mainData.findIndex(r => r.some(c => /^(mã số|ms|stt)$/i.test(String(c || "").trim())));
-  if (hIdx === -1) hIdx = 0;
-
-  const mh = mainData[hIdx].map(x => String(x || "").trim().toLowerCase());
-  const nameIdx = mh.findIndex(x => x.includes("nhân sự") || x.includes("họ tên"));
-  const msIdx = mh.findIndex(x => x.includes("mã số") || x === "ms");
-  const slcvIdx = mh.findIndex(x => x.includes("tỷ lệ slcv"));
-  const slkhIdx = mh.findIndex(x => x.includes("tỷ lệ slkh"));
-  const totalKpiIdx = mh.findIndex(x => x.includes("tổng kpi"));
-
-  for (let r = hIdx + 1; r < mainData.length; r++) {
-    const row = mainData[r];
-    const msVal = msIdx >= 0 ? String(row[msIdx] || "").trim() : "";
-    const nameVal = nameIdx >= 0 ? String(row[nameIdx] || "").trim() : "";
-    if (!/^\d{3,6}$/.test(msVal) && !nameVal) continue;
-    if (/^(tỷ lệ %|tổng|tổng cộng)$/i.test(String(row[3] || "").trim())) break;
-
-    memberChart.push({
-      label: nameVal || msVal,
-      slcv: slcvIdx >= 0 ? parsePercentNum_(row[slcvIdx]) : 0,
-      slkh: slkhIdx >= 0 ? parsePercentNum_(row[slkhIdx]) : 0,
-      totalKpi: totalKpiIdx >= 0 ? parsePercentNum_(row[totalKpiIdx]) : 0
-    });
-  }
-
-  return {
-    title: "So sánh Team 3 miền",
-    headers: tableHeaders,
-    rows: tableRows,
-    memberChart: memberChart,
-    teamChart: teamChart
-  };
-}
-
-function buildCurrentMonthKpiSections_(monthNum, monthStr, yearStr, hiddenTabsSet) {
-  const levelMap = {};
-  const kpiMap = {};
-  const sections = [];
-  const sourceSheets = [];
-  let extraOverview = {
-    title: "So sánh Team 3 miền",
-    headers: [],
-    rows: [],
-    memberChart: [],
-    teamChart: []
-  };
-
-  const targetMsSet = new Set(TEAM_MEMBERS.map(m => m.ms));
-  const targetNameSet = new Set(TEAM_MEMBERS.map(m => normalizeName_(m.name)));
-
-  try {
-    const kpiSS = SpreadsheetApp.openById(KPI_SHEET_ID);
-    const matchedSheets = kpiSS.getSheets().filter(s => {
-      const name = s.getName();
-      return !hiddenTabsSet.has(name) && isCurrentMonthKpiSheet_(name, monthNum, monthStr, yearStr);
-    });
-
-    matchedSheets.forEach((sheet, sheetIndex) => {
-      const sheetName = sheet.getName();
-      sourceSheets.push(sheetName);
-
-      const lastRow = sheet.getLastRow();
-      const maxC = sheet.getLastColumn();
-      const readColCount = sheetIndex === 0 ? Math.min(maxC, EXTRA_V_TO_AM_END_COL) : Math.min(maxC, KPI_RIGHT_MAX_COL);
-      if (lastRow < 1 || readColCount < 1) return;
-
-      const fullGrid = sheet.getRange(1, 1, lastRow, readColCount).getDisplayValues();
-
-      if (sheetIndex === 0) {
-        extraOverview = extractVtoAmOverviewFromGrid_(fullGrid, lastRow, maxC);
-      }
-
-      const colCount = Math.min(readColCount, KPI_RIGHT_MAX_COL);
-      const data = fullGrid.map(row => row.slice(0, colCount));
-
-      let headerRowIdx = data.findIndex(r =>
-        r.some(c => /^(mã số|ms|stt)$/i.test(String(c || "").trim()))
-      );
-      if (headerRowIdx === -1) headerRowIdx = 0;
-
-      const rawHeaders = data[headerRowIdx];
-      const normHeaders = rawHeaders.map(h => String(h || "").trim());
-      const levelColIdx = findColumnIndexByNameOrLetter_(normHeaders, KPI_LEVEL_COLUMN_NAME);
-      const kpiColIdx = findColumnIndexByNameOrLetter_(normHeaders, KPI_VALUE_COLUMN_NAME);
-      const formattedHeaders = filterAndFormatKpiRow_(rawHeaders, true);
-
-      let currentTeamName = sheetName;
-      let currentRows = [];
-
-      const flushTeam = () => {
-        if (currentRows.length > 0) {
-          sections.push({
-            sheetName: sheetName,
-            teamName: currentTeamName,
-            headers: formattedHeaders,
-            rows: currentRows
-          });
-          currentRows = [];
+      window[cbName] = function (res) {
+        if (finished) return;
+        finished = true;
+        cleanup();
+        if (res && res.__error) {
+          reject(new Error(res.__error));
+        } else {
+          resolve(res);
         }
       };
 
-      for (let r = headerRowIdx + 1; r < data.length; r++) {
-        const row = data[r];
-        const nonEmptyCells = row.map(c => String(c || "").trim()).filter(Boolean);
-        if (nonEmptyCells.length === 0) continue;
+      script.src = url.toString();
+      script.async = true;
+      script.onerror = function () {
+        if (finished) return;
+        finished = true;
+        cleanup();
+        reject(new Error("Không tải được script phản hồi từ Apps Script (kiểm tra quyền Who has access: Anyone)."));
+      };
 
-        const firstCell = String(row[0] || "").trim();
-        const secondCell = String(row[1] || "").trim();
-        const fourthCell = String(row[3] || "").trim();
+      document.head.appendChild(script);
+    });
+  }
 
-        const isSummaryRow = /^(tỷ lệ %|tổng|tổng cộng)$/i.test(fourthCell) && !/^\d+$/.test(secondCell);
+  // --- Navigation: Dashboard | Lọc dữ liệu | Lọc trùng ---
+  const tabDashboardBtn = document.getElementById("tabDashboardBtn");
+  const toolsDropdownWrap = document.getElementById("toolsDropdownWrap");
+  const toolsDropdownBtn = document.getElementById("toolsDropdownBtn");
+  const toolsMenu = document.getElementById("toolsMenu");
+  const openFilterToolMenuItem = document.getElementById("openFilterToolMenuItem");
+  const openDedupToolMenuItem = document.getElementById("openDedupToolMenuItem");
+  const splitWorkspace = document.getElementById("splitWorkspace");
+  const filterWorkspace = document.getElementById("filterWorkspace");
+  const dedupWorkspace = document.getElementById("dedupWorkspace");
 
-        const isTeamHeader =
-          !isSummaryRow &&
-          (/^team\b/i.test(firstCell) ||
-            /^team\b/i.test(secondCell) ||
-            (!firstCell && !secondCell && nonEmptyCells.length <= 2 && !/^\d+$/.test(nonEmptyCells[0])));
+  function switchMainView(viewName) {
+    splitWorkspace.style.display = "none";
+    filterWorkspace.classList.remove("active");
+    dedupWorkspace.classList.remove("active");
+    tabDashboardBtn.classList.remove("active");
+    toolsDropdownBtn.classList.remove("active");
+    openFilterToolMenuItem.classList.remove("active");
+    openDedupToolMenuItem.classList.remove("active");
 
-        if (isTeamHeader) {
-          flushTeam();
-          currentTeamName = /^team\b/i.test(firstCell)
-            ? firstCell
-            : (/^team\b/i.test(secondCell) ? secondCell : nonEmptyCells.join(" - "));
-          continue;
-        }
+    if (viewName === "filter") {
+      toolsDropdownBtn.classList.add("active");
+      openFilterToolMenuItem.classList.add("active");
+      filterWorkspace.classList.add("active");
+    } else if (viewName === "dedup") {
+      toolsDropdownBtn.classList.add("active");
+      openDedupToolMenuItem.classList.add("active");
+      dedupWorkspace.classList.add("active");
+    } else {
+      tabDashboardBtn.classList.add("active");
+      splitWorkspace.style.display = "";
+      applySavedSplitWidth();
+    }
+    toolsMenu.classList.remove("open");
+    toolsDropdownBtn.setAttribute("aria-expanded", "false");
+  }
 
-        const formattedRow = filterAndFormatKpiRow_(row, false);
+  tabDashboardBtn.addEventListener("click", function () {
+    switchMainView("dashboard");
+  });
 
-        const headerMatchCount = formattedRow.filter((cell, idx) => {
-          const c = String(cell || "").trim().toLowerCase();
-          const h = String((formattedHeaders && formattedHeaders[idx]) || "").trim().toLowerCase();
-          return c && (c === h || /^(stt|mã số|ms|line|nhân sự|họ tên|mức|slcv|slkh|giảm trừ|qa|tổng kpi|đánh giá|hạng)$/i.test(c));
-        }).length;
+  toolsDropdownBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    const isOpen = toolsMenu.classList.toggle("open");
+    toolsDropdownBtn.setAttribute("aria-expanded", String(isOpen));
+  });
 
-        const isRepeatedHeaderRow =
-          (!/^\d+$/.test(String(formattedRow[0] || "").trim()) && /^stt$/i.test(String(formattedRow[0] || "").trim())) ||
-          headerMatchCount >= 4;
+  document.addEventListener("click", function (e) {
+    if (!toolsDropdownWrap.contains(e.target)) {
+      toolsMenu.classList.remove("open");
+      toolsDropdownBtn.setAttribute("aria-expanded", "false");
+    }
+  });
 
-        if (isRepeatedHeaderRow) {
-          continue;
-        }
+  openFilterToolMenuItem.addEventListener("click", function () {
+    switchMainView("filter");
+  });
 
-        currentRows.push(formattedRow);
+  openDedupToolMenuItem.addEventListener("click", function () {
+    switchMainView("dedup");
+  });
 
-        if (isSummaryRow) {
-          flushTeam();
-          continue;
-        }
+  // --- Split Resizer ---
+  const leftPane = document.getElementById("leftPane");
+  const rightPane = document.getElementById("rightPane");
+  const resizer = document.getElementById("splitResizer");
+  const resetSplitBtn = document.getElementById("resetSplitBtn");
 
-        let matchedKey = "";
-        for (let c = 0; c < row.length; c++) {
-          const val = String(row[c] || "").trim();
-          if (targetMsSet.has(val)) {
-            matchedKey = val;
-            break;
+  const MIN_LEFT = 300;
+  const MIN_RIGHT = 320;
+  const RESIZER_SIZE = 18;
+
+  function applySavedSplitWidth() {
+    if (!splitWorkspace || !leftPane || !resizer) return;
+    if (document.body.classList.contains("is-resizing")) return;
+    if (window.innerWidth <= 960) {
+      leftPane.style.width = "";
+      return;
+    }
+    const saved = Number(localStorage.getItem(STORAGE_SPLIT_KEY));
+    const totalW = splitWorkspace.clientWidth;
+    if (saved && totalW > MIN_LEFT + MIN_RIGHT + RESIZER_SIZE) {
+      const clamped = Math.max(MIN_LEFT, Math.min(saved, totalW - MIN_RIGHT - RESIZER_SIZE));
+      leftPane.style.width = clamped + "px";
+    }
+  }
+
+  function setEqualSplit() {
+    if (!splitWorkspace || !leftPane || window.innerWidth <= 960) return;
+    const half = Math.max(MIN_LEFT, Math.floor((splitWorkspace.clientWidth - RESIZER_SIZE) * 0.5));
+    leftPane.style.width = half + "px";
+    localStorage.setItem(STORAGE_SPLIT_KEY, String(half));
+  }
+
+  if (resizer && splitWorkspace && leftPane && rightPane) {
+    let isDragging = false;
+    let startX = 0;
+    let startLeftWidth = 0;
+    let nextLeft = 0;
+    let frameId = 0;
+
+    function paintWidth() {
+      frameId = 0;
+      leftPane.style.width = nextLeft + "px";
+    }
+
+    resizer.addEventListener("pointerdown", function (e) {
+      if (window.innerWidth <= 960) return;
+      isDragging = true;
+      startX = e.clientX;
+      startLeftWidth = leftPane.getBoundingClientRect().width;
+      nextLeft = startLeftWidth;
+      leftPane.style.transition = "none";
+      resizer.classList.add("dragging");
+      document.body.classList.add("is-resizing");
+      resizer.setPointerCapture(e.pointerId);
+    });
+
+    resizer.addEventListener("pointermove", function (e) {
+      if (!isDragging) return;
+      const totalW = splitWorkspace.clientWidth;
+      const deltaX = e.clientX - startX;
+      const maxLeft = Math.max(MIN_LEFT, totalW - MIN_RIGHT - RESIZER_SIZE);
+      nextLeft = Math.max(MIN_LEFT, Math.min(startLeftWidth + deltaX, maxLeft));
+      if (!frameId) frameId = requestAnimationFrame(paintWidth);
+    });
+
+    function stopDragging(e) {
+      if (!isDragging) return;
+      isDragging = false;
+      if (frameId) cancelAnimationFrame(frameId);
+      paintWidth();
+      leftPane.style.transition = "";
+      resizer.classList.remove("dragging");
+      document.body.classList.remove("is-resizing");
+      if (e && resizer.hasPointerCapture && resizer.hasPointerCapture(e.pointerId)) {
+        resizer.releasePointerCapture(e.pointerId);
+      }
+      const curW = Math.round(leftPane.getBoundingClientRect().width);
+      if (curW >= MIN_LEFT) {
+        localStorage.setItem(STORAGE_SPLIT_KEY, String(curW));
+      }
+    }
+
+    resizer.addEventListener("pointerup", stopDragging);
+    resizer.addEventListener("pointercancel", stopDragging);
+    resizer.addEventListener("dblclick", setEqualSplit);
+  }
+
+  if (resetSplitBtn) resetSplitBtn.addEventListener("click", setEqualSplit);
+  window.addEventListener("resize", applySavedSplitWidth);
+  applySavedSplitWidth();
+
+  // --- Zoom Modal ---
+  const zoomModal = document.getElementById("zoomModal");
+  const zoomModalTitle = document.getElementById("zoomModalTitle");
+  const zoomModalContent = document.getElementById("zoomModalContent");
+  const zoomScaleLabel = document.getElementById("zoomScaleLabel");
+
+  function applyZoomFactor() {
+    zoomModalContent.style.transform = "scale(" + currentZoomFactor.toFixed(2) + ")";
+    zoomScaleLabel.textContent = Math.round(currentZoomFactor * 100) + "%";
+  }
+
+  function openZoomModal(targetId, titleText) {
+    const srcEl = document.getElementById(targetId);
+    if (!srcEl) return;
+    zoomModalTitle.textContent = titleText || "Xem chi tiết";
+    zoomModalContent.innerHTML = srcEl.innerHTML;
+    currentZoomFactor = 1.0;
+    applyZoomFactor();
+    zoomModal.classList.add("open");
+  }
+
+  function closeZoomModal() {
+    zoomModal.classList.remove("open");
+  }
+
+  document.querySelectorAll(".icon-action-btn[data-zoom-target]").forEach(btn => {
+    btn.addEventListener("click", function () {
+      openZoomModal(btn.getAttribute("data-zoom-target"), btn.getAttribute("data-zoom-title"));
+    });
+  });
+
+  document.getElementById("zoomInBtn").addEventListener("click", function () {
+    currentZoomFactor = Math.min(2.2, currentZoomFactor + 0.15);
+    applyZoomFactor();
+  });
+
+  document.getElementById("zoomOutBtn").addEventListener("click", function () {
+    currentZoomFactor = Math.max(0.7, currentZoomFactor - 0.15);
+    applyZoomFactor();
+  });
+
+  document.getElementById("closeZoomBtn").addEventListener("click", closeZoomModal);
+  zoomModal.addEventListener("click", function (e) {
+    if (e.target === zoomModal) closeZoomModal();
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && zoomModal.classList.contains("open")) {
+      closeZoomModal();
+    }
+  });
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function normalizeFold(str) {
+    return String(str || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/Đ/g, "D")
+      .toLowerCase()
+      .trim();
+  }
+
+  function normalizeEvalToken(val) {
+    const norm = String(val || "").trim().toUpperCase().replace(/\s+/g, "");
+    if (norm === "ĐẠT" || norm === "DAT") return "DAT";
+    if (norm === "KĐ" || norm === "KD") return "KD";
+    return "";
+  }
+
+  function copyTextToClipboard(txt) {
+    if (!txt) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).catch(() => {});
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = txt;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+  }
+
+  function renderEvalCell(cellVal, isEvalCol) {
+    const clean = String(cellVal || "").trim();
+    if (!clean) return "<td></td>";
+
+    const kind = normalizeEvalToken(clean);
+    if (isEvalCol || kind) {
+      if (kind === "KD") {
+        return '<td><span class="eval-badge eval-kd">' + escapeHtml(clean) + "</span></td>";
+      }
+      if (kind === "DAT") {
+        return '<td><span class="eval-badge eval-dat">' + escapeHtml(clean) + "</span></td>";
+      }
+    }
+    return "<td>" + escapeHtml(clean) + "</td>";
+  }
+
+  function renderBarChartSvg(items, seriesList, compactMode) {
+    if (!Array.isArray(items) || !items.length) {
+      return '<div style="text-align:center;color:#64748b;padding:14px;font-size:12px;">Không có dữ liệu biểu đồ.</div>';
+    }
+
+    const maxRaw = items.reduce((acc, it) => {
+      seriesList.forEach(s => {
+        const v = Number(it[s.key] || 0);
+        if (v > acc) acc = v;
+      });
+      return acc;
+    }, 0);
+
+    const maxY = Math.max(20, Math.ceil((maxRaw * 1.15) / 10) * 10);
+    const padTop = 10;
+    const padBottom = compactMode ? 68 : 80;
+    const plotH = compactMode ? 115 : 120;
+    const chartH = padTop + plotH + padBottom;
+    const padLeft = 32;
+    const padRight = compactMode ? 48 : 78;
+
+    const barW = compactMode ? 6 : 7.5;
+    const gapInside = 1.5;
+    const perGroupBarSpan = seriesList.length * barW + (seriesList.length - 1) * gapInside;
+    const minGroupW = perGroupBarSpan + (compactMode ? 22 : 24);
+    const totalW = Math.max(compactMode ? 420 : 680, padLeft + padRight + items.length * minGroupW);
+    const actualGroupW = (totalW - padLeft - padRight) / items.length;
+
+    const legendHtml = '<div class="chart-legend">' +
+      seriesList.map(s =>
+        '<span class="legend-item"><span class="legend-dot" style="background:' + s.color + ';"></span>' +
+        escapeHtml(s.label) + "</span>"
+      ).join("") +
+      "</div>";
+
+    let gridLines = "";
+    for (let t = 0; t <= 4; t++) {
+      const val = Math.round((maxY / 4) * t);
+      const y = padTop + plotH - (val / maxY) * plotH;
+      gridLines += '<line x1="' + padLeft + '" y1="' + y + '" x2="' + (totalW - padRight) + '" y2="' + y + '" stroke="#e2e8f0" stroke-width="1" />';
+      gridLines += '<text x="' + (padLeft - 4) + '" y="' + (y + 3) + '" text-anchor="end" font-size="8.5" fill="#64748b">' + val + "%</text>";
+    }
+
+    const baseAxisY = padTop + plotH;
+    const angleDeg = compactMode ? 28 : 34;
+    const fontSize = 8.5;
+
+    let barsHtml = "";
+    items.forEach((it, idx) => {
+      const groupCenterX = padLeft + idx * actualGroupW + actualGroupW / 2;
+      const gx = groupCenterX - perGroupBarSpan / 2;
+
+      seriesList.forEach((s, sIdx) => {
+        const val = Number(it[s.key] || 0);
+        const h = Math.max(0, (val / maxY) * plotH);
+        const bx = gx + sIdx * (barW + gapInside);
+        const by = baseAxisY - h;
+        barsHtml += '<rect x="' + bx + '" y="' + by + '" width="' + barW + '" height="' + h + '" fill="' + s.color + '" rx="1.5"><title>' +
+          escapeHtml(it.label + " - " + s.label + ": " + val.toFixed(1) + "%") + "</title></rect>";
+      });
+
+      const fullLabel = String(it.label || "").trim();
+      const labelX = groupCenterX - 2;
+      const labelY = baseAxisY + 8;
+      barsHtml += '<text x="' + labelX + '" y="' + labelY + '" text-anchor="start" font-size="' + fontSize + '" fill="#1e293b" transform="rotate(' + angleDeg + ' ' + labelX + ' ' + labelY + ')">' +
+        escapeHtml(fullLabel) + "</text>";
+    });
+
+    const svg = '<svg viewBox="0 0 ' + totalW + ' ' + chartH + '" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">' +
+      gridLines + barsHtml + "</svg>";
+
+    return legendHtml + '<div class="chart-fit-wrap">' + svg + "</div>";
+  }
+
+  function renderVtoAmBlocks(overview) {
+    const ov = overview || {};
+    const b2Title = "2. " + (ov.title || "So sánh Team 3 miền");
+    document.getElementById("block2Title").textContent = b2Title;
+    const b2ZoomBtn = document.querySelector('[data-zoom-target="block2Container"]');
+    if (b2ZoomBtn) b2ZoomBtn.setAttribute("data-zoom-title", b2Title);
+
+    document.getElementById("block1Container").innerHTML = renderBarChartSvg(
+      ov.memberChart || [],
+      [
+        { key: "slcv", label: "Tỷ lệ SLCV", color: "#2563eb" },
+        { key: "slkh", label: "Tỷ lệ SLKH", color: "#dc2626" },
+        { key: "totalKpi", label: "Tổng KPI", color: "#f59e0b" }
+      ],
+      false
+    );
+
+    const headers = ov.headers || [];
+    const rows = ov.rows || [];
+    const b2El = document.getElementById("block2Container");
+
+    if (!headers.length || !rows.length) {
+      b2El.innerHTML = '<div style="text-align:center;color:#64748b;padding:14px;font-size:12px;">Chưa có dữ liệu bảng V → AM.</div>';
+    } else {
+      const evalIdx = headers.findIndex(h => {
+        const u = String(h || "").trim().toUpperCase();
+        return u.includes("ĐÁNH GIÁ") || u.includes("DANH GIA");
+      });
+
+      const ths = headers.map(h => "<th>" + escapeHtml(h) + "</th>").join("");
+      const trs = rows.map(r => {
+        const tds = r.map((val, cIdx) => renderEvalCell(val, cIdx === evalIdx)).join("");
+        return "<tr>" + tds + "</tr>";
+      }).join("");
+
+      b2El.innerHTML = '<table class="compact-team-table"><thead><tr>' + ths + "</tr></thead><tbody>" + trs + "</tbody></table>";
+    }
+
+    document.getElementById("block3Container").innerHTML = renderBarChartSvg(
+      ov.teamChart || [],
+      [
+        { key: "slcv", label: "Tỷ lệ SLCV", color: "#2563eb" },
+        { key: "slkh", label: "Tỷ lệ SLKH", color: "#dc2626" },
+        { key: "dat", label: "Tỷ lệ đạt", color: "#f59e0b" }
+      ],
+      true
+    );
+  }
+
+  function showErrorState(msg) {
+    const safeMsg = escapeHtml(msg || "Không tải được dữ liệu từ Google Apps Script.");
+    document.getElementById("lastSyncText").textContent = "Lỗi tải dữ liệu";
+    document.getElementById("metaSubtitle").textContent = safeMsg;
+    document.getElementById("shiftTableBody").innerHTML =
+      '<tr><td colspan="5"><div class="err-box">' + safeMsg + "</div></td></tr>";
+    document.getElementById("kpiSectionsContainer").innerHTML =
+      '<div class="err-box">' + safeMsg + "</div>";
+    document.getElementById("block1Container").innerHTML = '<div class="err-box">' + safeMsg + "</div>";
+    document.getElementById("block2Container").innerHTML = '<div class="err-box">' + safeMsg + "</div>";
+    document.getElementById("block3Container").innerHTML = '<div class="err-box">' + safeMsg + "</div>";
+  }
+
+  const staffQuickSearchInput = document.getElementById("staffQuickSearchInput");
+  const kpiFilterButtons = Array.from(document.querySelectorAll(".kpi-filter-btn"));
+
+  function renderShiftTable(data) {
+    if (!data) return;
+    const allShiftRows = Array.isArray(data.shiftRows) ? data.shiftRows : [];
+    document.getElementById("shiftCountLabel").textContent = allShiftRows.length + " nhân sự";
+
+    const tbody = document.getElementById("shiftTableBody");
+    if (!allShiftRows.length) {
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px;">Không có dữ liệu ca trực.</td></tr>';
+    } else {
+      tbody.innerHTML = allShiftRows.map(r => {
+        const badges = (Array.isArray(r.shiftItems) ? r.shiftItems : [])
+          .map(item => {
+            const rawText = String(item && item.text ? item.text : "").trim();
+            const upperText = rawText.toUpperCase();
+            let shiftType = String(item && item.type ? item.type : "hcs").toLowerCase();
+
+            if (
+              shiftType === "p" ||
+              upperText === "P" ||
+              /^P(\b|[\s(\-\/])/.test(upperText) ||
+              upperText === "PHÉP" ||
+              upperText === "PHEP"
+            ) {
+              shiftType = "p";
+            }
+
+            const cls = "shift-badge shift-" + escapeHtml(shiftType);
+            return '<span class="' + cls + '">' + escapeHtml(rawText) + "</span>";
+          })
+          .join("");
+
+        return (
+          "<tr>" +
+            '<td><span class="pill-ms">' + escapeHtml(r.ms) + "</span></td>" +
+            '<td style="font-weight:600;">' + escapeHtml(r.name) + "</td>" +
+            '<td><span class="pill-level">' + escapeHtml(r.level || "—") + "</span></td>" +
+            '<td><div class="shift-list">' + badges + "</div></td>" +
+            '<td><span class="pill-kpi">' + escapeHtml(r.kpi || "—") + "</span></td>" +
+          "</tr>"
+        );
+      }).join("");
+    }
+  }
+
+  function rowMatchesEvalFilter(cells, evalColIdx, filterMode) {
+    if (filterMode === "ALL") return true;
+    if (evalColIdx >= 0 && evalColIdx < cells.length) {
+      return normalizeEvalToken(cells[evalColIdx]) === filterMode;
+    }
+    return cells.some(c => normalizeEvalToken(c) === filterMode);
+  }
+
+  function applyStaffQuickFilter(data) {
+    if (!data) return;
+    const qRaw = staffQuickSearchInput ? staffQuickSearchInput.value : "";
+    const qFold = normalizeFold(qRaw);
+    const isFiltering = !!qFold || activeEvalFilter !== "ALL";
+
+    const sections = Array.isArray(data.kpiSections) ? data.kpiSections : [];
+    const kpiContainer = document.getElementById("kpiSectionsContainer");
+
+    if (!sections.length) {
+      kpiContainer.innerHTML = '<div style="text-align:center;color:#64748b;padding:18px;">Chưa có bảng KPI nào hiển thị cho tháng hiện tại.</div>';
+      return;
+    }
+
+    const renderedCards = [];
+
+    sections.forEach(sec => {
+      const headers = Array.isArray(sec.headers) ? sec.headers : [];
+      const headerKeys = headers.map(h => normalizeFold(h));
+      const findCol = label => headerKeys.findIndex(h => h.includes(normalizeFold(label)));
+      const nameIdx = findCol("Nhân sự");
+      const msIdx = findCol("Mã số");
+      const evalColIdx = findCol("Đánh giá");
+
+      // Bảng của team HNI đang được trả về với tên "TT DVKH T.." -> đổi thành tên team
+      let teamTitle = String(sec.teamName || sec.sheetName || "Team").trim();
+      if (/^TT\s*DVKH(\s*T\d{1,2})?$/i.test(teamTitle)) {
+        teamTitle = "Team HNI Thành";
+      }
+
+      let matchedStaffCount = 0;
+      const filteredRows = (sec.rows || []).filter(rowArr => {
+        const cells = rowArr || [];
+        if (!isFiltering) return true;
+
+        const isSummaryRow = cells.some(c => /^tỷ lệ\s*%$/i.test(String(c || "").trim()));
+        if (isSummaryRow) return false;
+
+        const nameOrMsMatch = !qFold || (() => {
+          const targetText = nameIdx >= 0
+            ? String(cells[nameIdx] || "") + " " + (msIdx >= 0 ? String(cells[msIdx] || "") : "")
+            : cells.join(" ");
+          return normalizeFold(targetText).includes(qFold);
+        })();
+
+        const isMatch = nameOrMsMatch && rowMatchesEvalFilter(cells, evalColIdx, activeEvalFilter);
+        if (isMatch) matchedStaffCount++;
+        return isMatch;
+      });
+
+      if (isFiltering && matchedStaffCount === 0) return;
+
+      const ths = headers.map(h => "<th>" + escapeHtml(h) + "</th>").join("");
+      const trs = filteredRows.map(rowArr => {
+        const cells = rowArr || [];
+        const isSummaryRow = !isFiltering && cells.some(c => /^tỷ lệ\s*%$/i.test(String(c || "").trim()));
+        const tds = cells.map((cellVal, idx) => renderEvalCell(cellVal, idx === evalColIdx)).join("");
+        return '<tr class="' + (isSummaryRow ? "kpi-summary-row" : "") + '">' + tds + "</tr>";
+      }).join("");
+
+      renderedCards.push(
+        '<div class="kpi-team-card">' +
+          '<div class="team-sub-header">' +
+            "<span>" + escapeHtml(teamTitle) + "</span>" +
+          "</div>" +
+          '<div class="table-wrap">' +
+            "<table>" +
+              "<thead><tr>" + ths + "</tr></thead>" +
+              "<tbody>" + trs + "</tbody>" +
+            "</table>" +
+          "</div>" +
+        "</div>"
+      );
+    });
+
+    if (!renderedCards.length) {
+      kpiContainer.innerHTML = '<div style="text-align:center;color:#64748b;padding:18px;">Không tìm thấy nhân sự phù hợp.</div>';
+    } else {
+      kpiContainer.innerHTML = renderedCards.join("");
+    }
+  }
+
+  kpiFilterButtons.forEach(btn => {
+    btn.addEventListener("click", function () {
+      activeEvalFilter = btn.getAttribute("data-eval-filter") || "ALL";
+      kpiFilterButtons.forEach(b => b.classList.toggle("active", b === btn));
+      applyStaffQuickFilter(latestDashboardData);
+    });
+  });
+
+  function renderDashboard(data) {
+    if (!data) {
+      showErrorState("Dữ liệu trả về rỗng (null).");
+      return;
+    }
+
+    latestDashboardData = data;
+    window.hniKpiSections = Array.isArray(data.kpiSections) ? data.kpiSections : [];
+
+    document.getElementById("metaSubtitle").textContent =
+      "Lịch trực ngày " + (data.dateLabel || "") +
+      " (" + (data.sheetTabUsed || "") + ")" +
+      " • KPI " + (data.kpiSourceSheet || "") +
+      " • Tự động cập nhật 10p";
+
+    document.getElementById("lastSyncText").textContent =
+      "Cập nhật lúc: " + (data.loadedAt || "");
+
+    renderVtoAmBlocks(data.extraOverview);
+    renderShiftTable(data);
+    applyStaffQuickFilter(data);
+    window.dispatchEvent(new Event("hni:kpi-data"));
+  }
+
+  if (staffQuickSearchInput) {
+    staffQuickSearchInput.addEventListener("input", function () {
+      applyStaffQuickFilter(latestDashboardData);
+    });
+  }
+
+  function loadData(forceRefresh) {
+    document.getElementById("lastSyncText").textContent = "Đang đồng bộ...";
+    callBackendApi("getTabData", {
+      tabName: "",
+      forceRefresh: forceRefresh ? "1" : "0"
+    }, 45000)
+      .then(renderDashboard)
+      .catch(err => {
+        showErrorState(err && err.message ? err.message : String(err));
+      });
+  }
+
+  function loadMeta() {
+    callBackendApi("getInitialMeta", {}, 30000)
+      .then(meta => { metaState = meta; })
+      .catch(() => {});
+  }
+
+  // --- Tool 1: Lọc dữ liệu ---
+  let importedRecords = [];
+  let pastedRecords = [];
+  let activeDataSource = "paste";
+  let latestExtractedCodes = [];
+  let latestFilteredRows = [];
+
+  const whatToFilterInput = document.getElementById("whatToFilterInput");
+  const detectedIntentHint = document.getElementById("detectedIntentHint");
+  const logFileInput = document.getElementById("logFileInput");
+  const rawLogInput = document.getElementById("rawLogInput");
+  const toolFileStatus = document.getElementById("toolFileStatus");
+  const toolPasteStatus = document.getElementById("toolPasteStatus");
+  const importSourceBox = document.getElementById("importSourceBox");
+  const pasteSourceBox = document.getElementById("pasteSourceBox");
+  const extractedCodeListBox = document.getElementById("extractedCodeListBox");
+  const copyCodesIconBtn = document.getElementById("copyCodesIconBtn");
+  const downloadCodesBtn = document.getElementById("downloadCodesBtn");
+
+  function highlightActiveSource() {
+    importSourceBox.classList.toggle("active-source", activeDataSource === "file");
+    pasteSourceBox.classList.toggle("active-source", activeDataSource === "paste");
+  }
+
+  function parseDelimitedText(text) {
+    const lines = String(text || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (!lines.length) return [];
+    const rows = [];
+    lines.forEach((line, idx) => {
+      const tabCols = line.split("\t");
+      if (tabCols.length >= 4) {
+        if (idx === 0 && /nhân viên/i.test(tabCols[0]) && /chi tiết/i.test(tabCols[3])) return;
+        rows.push({
+          staff: tabCols[0].trim(),
+          feature: tabCols[1].trim(),
+          time: tabCols[2].trim(),
+          detail: tabCols.slice(3).join(" ").trim()
+        });
+      } else {
+        const m = line.match(/^\[([^\]]+)\]\s*(.*)$/);
+        rows.push({
+          staff: "",
+          feature: m ? m[1].trim() : "",
+          time: "",
+          detail: m ? m[2].trim() : line
+        });
+      }
+    });
+    return rows;
+  }
+
+  if (logFileInput) {
+    logFileInput.addEventListener("change", function (e) {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const nameLower = file.name.toLowerCase();
+
+      const finishFileLoad = (rows) => {
+        importedRecords = rows;
+        activeDataSource = "file";
+        highlightActiveSource();
+        toolFileStatus.textContent = file.name + " (" + rows.length + " dòng)";
+        runFilterTool();
+      };
+
+      if (nameLower.endsWith(".txt") || nameLower.endsWith(".csv")) {
+        const reader = new FileReader();
+        reader.onload = function (ev) {
+          const content = String(ev.target.result || "");
+          if (typeof XLSX !== "undefined" && nameLower.endsWith(".csv")) {
+            const wb = XLSX.read(content, { type: "string" });
+            const ws = wb.Sheets[wb.SheetNames[0]];
+            const jsonRows = XLSX.utils.sheet_to_json(ws, { defval: "" });
+            if (jsonRows.length && ("Chi tiết" in jsonRows[0] || "Tính năng" in jsonRows[0])) {
+              finishFileLoad(jsonRows.map(r => ({
+                staff: String(r["Nhân viên"] || "").trim(),
+                feature: String(r["Tính năng"] || "").trim(),
+                time: String(r["Thời gian"] || "").trim(),
+                detail: String(r["Chi tiết"] || "").trim()
+              })));
+              return;
+            }
           }
-          const norm = normalizeName_(val);
-          if (targetNameSet.has(norm)) {
-            matchedKey = norm;
-            break;
+          finishFileLoad(parseDelimitedText(content));
+        };
+        reader.readAsText(file, "UTF-8");
+      } else if (typeof XLSX !== "undefined") {
+        const reader = new FileReader();
+        reader.onload = function (ev) {
+          const data = new Uint8Array(ev.target.result);
+          const wb = XLSX.read(data, { type: "array" });
+          const ws = wb.Sheets[wb.SheetNames[0]];
+          const jsonRows = XLSX.utils.sheet_to_json(ws, { defval: "" });
+          const rows = jsonRows.map(r => {
+            const keys = Object.keys(r);
+            const detailVal = r["Chi tiết"] || r[keys[3]] || Object.values(r).join(" ");
+            return {
+              staff: String(r["Nhân viên"] || r[keys[0]] || "").trim(),
+              feature: String(r["Tính năng"] || r[keys[1]] || wb.SheetNames[0]).trim(),
+              time: String(r["Thời gian"] || r[keys[2]] || "").trim(),
+              detail: String(detailVal || "").trim()
+            };
+          }).filter(r => r.detail);
+          finishFileLoad(rows);
+        };
+        reader.readAsArrayBuffer(file);
+      }
+    });
+  }
+
+  if (rawLogInput) {
+    rawLogInput.addEventListener("input", function () {
+      pastedRecords = parseDelimitedText(rawLogInput.value);
+      if (pastedRecords.length) {
+        activeDataSource = "paste";
+        highlightActiveSource();
+        toolPasteStatus.textContent = pastedRecords.length + " dòng";
+      } else {
+        toolPasteStatus.textContent = "";
+        if (importedRecords.length) {
+          activeDataSource = "file";
+          highlightActiveSource();
+        }
+      }
+      runFilterTool();
+    });
+  }
+
+  function detectFilterPlan(queryRaw) {
+    const q = String(queryRaw || "").trim();
+    const lower = q.toLowerCase();
+
+    if (!q) return { type: "none", label: "", rawQuery: "" };
+    if (/mã\s*hàng|hàng\s*hóa|sản\s*phẩm|barcode|\bsp\b/i.test(lower)) {
+      return { type: "product", label: "Mã hàng hóa", rawQuery: q };
+    }
+    if (/khách\s*hàng|\bkh\b/i.test(lower)) {
+      return { type: "customer", label: "Khách hàng", rawQuery: q };
+    }
+    if (/số\s*tài\s*khoản|tài\s*khoản|\bstk\b|ngân\s*hàng/i.test(lower)) {
+      return { type: "bank", label: "Số tài khoản", rawQuery: q };
+    }
+    if (/kiểm\s*kho|phiếu\s*kiểm|\bkk\b/i.test(lower)) {
+      return { type: "stocktake", label: "Phiếu kiểm kho", rawQuery: q };
+    }
+    if (/điện\s*thoại|\bsđt\b|số\s*dt/i.test(lower)) {
+      return { type: "phone", label: "Số điện thoại", rawQuery: q };
+    }
+    return { type: "custom", label: q, rawQuery: q };
+  }
+
+  function extractByPlan(text, plan) {
+    if (!plan || plan.type === "none") return [];
+    const cleanText = String(text || "");
+    const found = [];
+    const addMatch = (val) => {
+      const v = String(val || "").trim().replace(/[,;:\s]+$/, "");
+      if (v && !found.includes(v)) found.push(v);
+    };
+
+    let m;
+    if (plan.type === "product") {
+      const maRegex = /(?:^|[\s\-\:])Mã:\s*([A-Za-z0-9._-]+)/gi;
+      while ((m = maRegex.exec(cleanText)) !== null) {
+        if (!/^KH\d+/i.test(m[1])) addMatch(m[1]);
+      }
+      const spRegex = /\b(SP\d+|c\d+)\b/gi;
+      while ((m = spRegex.exec(cleanText)) !== null) {
+        addMatch(m[1]);
+      }
+    } else if (plan.type === "customer") {
+      const tenKhRegex = /Mã:\s*(KH\d+)\s*,\s*Tên:\s*([^M]+?)(?=\s+Mã:|$)/gi;
+      while ((m = tenKhRegex.exec(cleanText)) !== null) {
+        addMatch(`${m[1].toUpperCase()} - ${m[2].trim()}`);
+      }
+      const khRegex = /\b(KH\d+)\b/gi;
+      while ((m = khRegex.exec(cleanText)) !== null) {
+        const code = m[1].toUpperCase();
+        if (!found.some(item => item.startsWith(code))) addMatch(code);
+      }
+    } else if (plan.type === "bank") {
+      const stkRegex = /Số tài khoản:\s*([0-9A-Za-z\-]+)/gi;
+      while ((m = stkRegex.exec(cleanText)) !== null) {
+        addMatch(m[1]);
+      }
+    } else if (plan.type === "stocktake") {
+      const kkRegex = /\b(KK\d+)\b/gi;
+      while ((m = kkRegex.exec(cleanText)) !== null) {
+        addMatch(m[1].toUpperCase());
+      }
+    } else if (plan.type === "phone") {
+      const phoneRegex = /\b(0\d{8,10})\b/g;
+      while ((m = phoneRegex.exec(cleanText)) !== null) {
+        addMatch(m[1]);
+      }
+    } else if (plan.type === "custom" && plan.rawQuery) {
+      const terms = plan.rawQuery.split(/[,;\n]+/).map(s => s.trim()).filter(Boolean);
+      terms.forEach(term => {
+        const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        if (/:\s*$/.test(term)) {
+          const valRe = new RegExp(escaped + "\\s*([^,\\s]+)", "gi");
+          while ((m = valRe.exec(cleanText)) !== null) addMatch(m[1]);
+        } else {
+          const tokenRe = new RegExp("([A-Za-z0-9._À-ỹ-]*" + escaped + "[A-Za-z0-9._À-ỹ-]*)", "gi");
+          while ((m = tokenRe.exec(cleanText)) !== null) addMatch(m[1]);
+          if (!found.length && cleanText.toLowerCase().includes(term.toLowerCase())) {
+            addMatch(term);
           }
         }
+      });
+    }
 
-        if (matchedKey) {
-          if (levelColIdx >= 0 && levelColIdx < row.length) {
-            const lvl = String(row[levelColIdx] || "").trim();
-            if (lvl && !levelMap[matchedKey]) levelMap[matchedKey] = lvl;
+    return found;
+  }
+
+  function runFilterTool() {
+    const plan = detectFilterPlan(whatToFilterInput.value);
+    detectedIntentHint.textContent = plan.label ? ("Đang lọc: " + plan.label) : "";
+
+    let sourceRows = [];
+    if (activeDataSource === "file" && importedRecords.length) {
+      sourceRows = importedRecords;
+    } else if (pastedRecords.length) {
+      sourceRows = pastedRecords;
+    } else if (importedRecords.length) {
+      sourceRows = importedRecords;
+    }
+
+    const codesSet = new Set();
+    const filteredRows = [];
+
+    if (plan.type !== "none" && sourceRows.length) {
+      sourceRows.forEach(r => {
+        const matches = extractByPlan(r.detail, plan);
+        if (matches.length) {
+          matches.forEach(c => codesSet.add(c));
+          filteredRows.push({ ...r, matches });
+        }
+      });
+    }
+
+    latestExtractedCodes = Array.from(codesSet);
+    latestFilteredRows = filteredRows;
+
+    document.getElementById("extractedCodeCount").textContent = String(latestExtractedCodes.length);
+    document.getElementById("toolResultStats").textContent = filteredRows.length
+      ? (filteredRows.length + " / " + sourceRows.length)
+      : "";
+
+    if (!latestExtractedCodes.length) {
+      extractedCodeListBox.innerHTML = "";
+    } else {
+      extractedCodeListBox.innerHTML = latestExtractedCodes.map((code, idx) =>
+        '<div class="code-line-item" data-code="' + escapeHtml(code) + '" title="Bấm để copy">' +
+          "<span>" + escapeHtml(code) + "</span>" +
+          '<span class="code-line-idx">#' + (idx + 1) + "</span>" +
+        "</div>"
+      ).join("");
+
+      extractedCodeListBox.querySelectorAll(".code-line-item").forEach(item => {
+        item.addEventListener("click", function () {
+          const codeVal = item.getAttribute("data-code") || "";
+          copyTextToClipboard(codeVal);
+          item.classList.add("copied-line");
+          const idxSpan = item.querySelector(".code-line-idx");
+          const prevIdx = idxSpan ? idxSpan.textContent : "";
+          if (idxSpan) idxSpan.textContent = "Copied";
+          setTimeout(() => {
+            item.classList.remove("copied-line");
+            if (idxSpan) idxSpan.textContent = prevIdx;
+          }, 1100);
+        });
+      });
+    }
+
+    const tbodyEl = document.getElementById("toolResultTableBody");
+    if (!filteredRows.length) {
+      tbodyEl.innerHTML = "";
+    } else {
+      tbodyEl.innerHTML = filteredRows.map((r, idx) =>
+        "<tr>" +
+          "<td>" + (idx + 1) + "</td>" +
+          "<td>" + escapeHtml(r.time || "") + "</td>" +
+          "<td>" + escapeHtml(r.staff || "") + "</td>" +
+          "<td>" + escapeHtml(r.feature || "") + "</td>" +
+          '<td class="wrap-cell">' + r.matches.map(m => '<span class="pill-ms" style="margin:2px 2px 0 0;">' + escapeHtml(m) + "</span>").join(" ") + "</td>" +
+          '<td class="wrap-cell">' + escapeHtml(r.detail) + "</td>" +
+        "</tr>"
+      ).join("");
+    }
+  }
+
+  whatToFilterInput.addEventListener("input", runFilterTool);
+  document.getElementById("runFilterBtn").addEventListener("click", runFilterTool);
+  document.getElementById("clearFilterBtn").addEventListener("click", function () {
+    whatToFilterInput.value = "";
+    logFileInput.value = "";
+    rawLogInput.value = "";
+    importedRecords = [];
+    pastedRecords = [];
+    toolFileStatus.textContent = "";
+    toolPasteStatus.textContent = "";
+    runFilterTool();
+  });
+
+  copyCodesIconBtn.addEventListener("click", function () {
+    if (!latestExtractedCodes.length) return;
+    copyTextToClipboard(latestExtractedCodes.join("\n"));
+    copyCodesIconBtn.classList.add("copied");
+    setTimeout(() => { copyCodesIconBtn.classList.remove("copied"); }, 1200);
+  });
+
+  downloadCodesBtn.addEventListener("click", function () {
+    if (!latestExtractedCodes.length) return;
+    const lines = ["Ma"];
+    latestExtractedCodes.forEach(c => {
+      lines.push('"' + String(c).replace(/"/g, '""') + '"');
+    });
+    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "Danh_Sach_Ma.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  // --- Tool 2: Lọc trùng ---
+  const dedupCol1Input = document.getElementById("dedupCol1Input");
+  const dedupCol2Input = document.getElementById("dedupCol2Input");
+  const dedupCol1Count = document.getElementById("dedupCol1Count");
+  const dedupCol2Count = document.getElementById("dedupCol2Count");
+  const dedupPairStats = document.getElementById("dedupPairStats");
+  const dedupResultCount = document.getElementById("dedupResultCount");
+  const dedupResCol1Count = document.getElementById("dedupResCol1Count");
+  const dedupResCol2Count = document.getElementById("dedupResCol2Count");
+  const dedupResCol1List = document.getElementById("dedupResCol1List");
+  const dedupResCol2List = document.getElementById("dedupResCol2List");
+  const copyDedupBtn = document.getElementById("copyDedupBtn");
+  const downloadDedupBtn = document.getElementById("downloadDedupBtn");
+  let latestCol1Only = [];
+  let latestCol2Only = [];
+
+  function parseColumnLines(rawText) {
+    return String(rawText || "")
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean);
+  }
+
+  function renderResultColumnItems(containerEl, items) {
+    if (!items.length) {
+      containerEl.innerHTML = "";
+      return;
+    }
+    containerEl.innerHTML = items.map(val =>
+      '<div class="dedup-item-row" data-val="' + escapeHtml(val) + '" title="Bấm để copy">' +
+        '<span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace; overflow:hidden; text-overflow:ellipsis;">' + escapeHtml(val) + "</span>" +
+      "</div>"
+    ).join("");
+
+    containerEl.querySelectorAll(".dedup-item-row").forEach(row => {
+      row.addEventListener("click", function () {
+        const v = row.getAttribute("data-val") || "";
+        copyTextToClipboard(v);
+        row.classList.add("copied-line");
+        setTimeout(() => row.classList.remove("copied-line"), 900);
+      });
+    });
+  }
+
+  function runDedupTool() {
+    const col1Lines = parseColumnLines(dedupCol1Input.value);
+    const col2Lines = parseColumnLines(dedupCol2Input.value);
+
+    dedupCol1Count.textContent = col1Lines.length + " dòng";
+    dedupCol2Count.textContent = col2Lines.length + " dòng";
+
+    const set1 = new Set(col1Lines.map(x => x.toLowerCase()));
+    const set2 = new Set(col2Lines.map(x => x.toLowerCase()));
+
+    const seen1 = new Set();
+    const col1Only = [];
+    col1Lines.forEach(val => {
+      const key = val.toLowerCase();
+      if (!set2.has(key) && !seen1.has(key)) {
+        seen1.add(key);
+        col1Only.push(val);
+      }
+    });
+
+    const seen2 = new Set();
+    const col2Only = [];
+    col2Lines.forEach(val => {
+      const key = val.toLowerCase();
+      if (!set1.has(key) && !seen2.has(key)) {
+        seen2.add(key);
+        col2Only.push(val);
+      }
+    });
+
+    latestCol1Only = col1Only;
+    latestCol2Only = col2Only;
+
+    const totalUnique = col1Only.length + col2Only.length;
+    dedupResultCount.textContent = String(totalUnique);
+    dedupResCol1Count.textContent = String(col1Only.length);
+    dedupResCol2Count.textContent = String(col2Only.length);
+
+    dedupPairStats.textContent = (col1Lines.length || col2Lines.length)
+      ? `Không trùng: ${col1Only.length} ở Cột 1 • ${col2Only.length} ở Cột 2`
+      : "";
+
+    renderResultColumnItems(dedupResCol1List, col1Only);
+    renderResultColumnItems(dedupResCol2List, col2Only);
+  }
+
+  dedupCol1Input.addEventListener("input", runDedupTool);
+  dedupCol2Input.addEventListener("input", runDedupTool);
+
+  document.getElementById("clearDedupBtn").addEventListener("click", function () {
+    dedupCol1Input.value = "";
+    dedupCol2Input.value = "";
+    runDedupTool();
+  });
+
+  copyDedupBtn.addEventListener("click", function () {
+    const maxLen = Math.max(latestCol1Only.length, latestCol2Only.length);
+    if (!maxLen) return;
+    const rowsOut = ["Cột 1\tCột 2"];
+    for (let i = 0; i < maxLen; i++) {
+      rowsOut.push((latestCol1Only[i] || "") + "\t" + (latestCol2Only[i] || ""));
+    }
+    copyTextToClipboard(rowsOut.join("\n"));
+    copyDedupBtn.classList.add("copied");
+    setTimeout(() => copyDedupBtn.classList.remove("copied"), 1200);
+  });
+
+  downloadDedupBtn.addEventListener("click", function () {
+    const maxLen = Math.max(latestCol1Only.length, latestCol2Only.length);
+    if (!maxLen) return;
+    const esc = v => '"' + String(v || "").replace(/"/g, '""') + '"';
+    const lines = ["Cot 1,Cot 2"];
+    for (let i = 0; i < maxLen; i++) {
+      lines.push([esc(latestCol1Only[i] || ""), esc(latestCol2Only[i] || "")].join(","));
+    }
+    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "Ket_Qua_Loc_Trung.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  // --- Admin Modal ---
+  const modal = document.getElementById("adminModal");
+  const openAdminBtn = document.getElementById("openAdminBtn");
+  const closeAdminBtn = document.getElementById("closeAdminBtn");
+  const cancelAdminBtn = document.getElementById("cancelAdminBtn");
+  const adminActionBtn = document.getElementById("adminActionBtn");
+  const adminPassInput = document.getElementById("adminPassInput");
+  const adminErrorText = document.getElementById("adminErrorText");
+  const adminAuthStep = document.getElementById("adminAuthStep");
+  const adminTabsStep = document.getElementById("adminTabsStep");
+  const adminTabChecklist = document.getElementById("adminTabChecklist");
+
+  function openModal() {
+    verifiedPasscode = "";
+    window.dispatchEvent(new Event("hni:admin-reset"));
+    adminPassInput.value = "";
+    adminErrorText.textContent = "";
+    adminAuthStep.style.display = "flex";
+    adminTabsStep.style.display = "none";
+    adminActionBtn.textContent = "Xác nhận";
+    modal.classList.add("open");
+    loadMeta();
+  }
+
+  function closeModal() {
+    modal.classList.remove("open");
+  }
+
+  function renderChecklist() {
+    const allTabs = (metaState && metaState.allKpiTabs) || [];
+    const hiddenSet = new Set((metaState && metaState.hiddenKpiTabs) || []);
+    adminTabChecklist.innerHTML = allTabs.map(tab => {
+      const checked = !hiddenSet.has(tab) ? "checked" : "";
+      return (
+        '<label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">' +
+          '<input type="checkbox" class="kpi-tab-cb" value="' + escapeHtml(tab) + '" ' + checked + " />" +
+          "<span>" + escapeHtml(tab) + "</span>" +
+        "</label>"
+      );
+    }).join("");
+  }
+
+  openAdminBtn.addEventListener("click", openModal);
+  closeAdminBtn.addEventListener("click", closeModal);
+  cancelAdminBtn.addEventListener("click", closeModal);
+
+  adminActionBtn.addEventListener("click", function () {
+    if (!verifiedPasscode) {
+      const pass = adminPassInput.value.trim();
+      if (!pass) {
+        adminErrorText.textContent = "Vui lòng nhập mật khẩu.";
+        return;
+      }
+      callBackendApi("verifyAdminPasscode", { passcode: pass }, 20000)
+        .then(ok => {
+          if (!ok) {
+            adminErrorText.textContent = "Mật khẩu không đúng.";
+            return;
           }
-          if (kpiColIdx >= 0 && kpiColIdx < row.length) {
-            const kpiVal = String(row[kpiColIdx] || "").trim();
-            if (kpiVal && !kpiMap[matchedKey]) kpiMap[matchedKey] = kpiVal;
-          }
+          verifiedPasscode = pass;
+          adminErrorText.textContent = "";
+          adminAuthStep.style.display = "none";
+          adminTabsStep.style.display = "flex";
+          adminActionBtn.textContent = "Lưu cấu hình";
+          renderChecklist();
+          window.dispatchEvent(new CustomEvent("hni:admin-ok", { detail: pass }));
+        })
+        .catch(err => {
+          adminErrorText.textContent = err.message || "Lỗi xác thực.";
+        });
+    } else {
+      const checkedVals = new Set(
+        Array.from(document.querySelectorAll(".kpi-tab-cb:checked")).map(el => el.value)
+      );
+      const allTabs = (metaState && metaState.allKpiTabs) || [];
+      const toHide = allTabs.filter(t => !checkedVals.has(t));
+
+      callBackendApi("saveHiddenKpiTabs", {
+        passcode: verifiedPasscode,
+        hiddenTabs: JSON.stringify(toHide)
+      }, 25000)
+        .then(updatedMeta => {
+          metaState = updatedMeta;
+          closeModal();
+          loadData(true);
+        })
+        .catch(err => {
+          adminErrorText.textContent = err.message || "Không lưu được cấu hình.";
+        });
+    }
+  });
+
+  document.getElementById("refreshBtn").addEventListener("click", () => loadData(true));
+
+  const autoCheck = document.getElementById("autoRefreshCheck");
+  function setupAutoTimer() {
+    if (autoTimer) clearInterval(autoTimer);
+    if (autoCheck.checked) {
+      autoTimer = setInterval(() => loadData(false), 10 * 60 * 1000);
+    }
+  }
+  autoCheck.addEventListener("change", setupAutoTimer);
+
+  runFilterTool();
+  runDedupTool();
+  loadMeta();
+  loadData(false);
+  setupAutoTimer();
+})();
+
+(function initSheetQuickLinksWidget() {
+  const DEFAULT_SCHEDULE_URL =
+    "https://docs.google.com/spreadsheets/d/1ct8owykbsFzzlvjBHAPk_I44tr9bSbGB5KI4d5jJixo/edit";
+  const DEFAULT_KPI_URL =
+    "https://docs.google.com/spreadsheets/d/14wFFyVgfW6vbG_4juvl-YWbFIOi3ZrtAHykG0iZPmt4/edit";
+
+  let currentScheduleUrl = DEFAULT_SCHEDULE_URL;
+  let currentKpiUrl = DEFAULT_KPI_URL;
+
+  function injectStyles() {
+    if (document.getElementById("hni-single-sheet-btn-style")) return;
+    const style = document.createElement("style");
+    style.id = "hni-single-sheet-btn-style";
+    style.textContent = `
+      .hni-solo-sheet-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 4px 11px;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.25;
+        color: #1e293b;
+        background: #f8fafc;
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+        text-decoration: none;
+        white-space: nowrap;
+        vertical-align: middle;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+        transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+      }
+      .hni-solo-sheet-btn:hover {
+        background: #2563eb;
+        border-color: #2563eb;
+        color: #ffffff;
+      }
+      .hni-solo-btn--summary {
+        margin-left: 8px;
+        margin-right: auto;
+      }
+      .hni-solo-btn--kpi {
+        margin-left: auto;
+        margin-right: 6px;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function createSingleButton({ role, slotId, text, href, extraClass }) {
+    const btn = document.createElement("a");
+    btn.className = "hni-solo-sheet-btn " + (extraClass || "");
+    btn.setAttribute("data-sheet-nav", slotId);
+    btn.setAttribute("data-role", role);
+    btn.href = href;
+    btn.target = "_blank";
+    btn.rel = "noopener noreferrer";
+    btn.textContent = text;
+    return btn;
+  }
+
+  function findHeadingElementByText(exactText) {
+    const target = exactText.trim().toLowerCase();
+    const candidates = document.querySelectorAll("h1, h2, h3, h4, strong, span, div");
+    for (const el of candidates) {
+      if (el.children.length > 0) continue;
+      if ((el.textContent || "").trim().toLowerCase() === target) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function findKpiTitleElement() {
+    const candidates = document.querySelectorAll("h1, h2, h3, h4, strong, span, div");
+    for (const el of candidates) {
+      if (el.children.length > 0) continue;
+      const t = (el.textContent || "").trim();
+      if (/^KPI\s+TT\s+DVKH(\s+T\d{1,2})?$/i.test(t)) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function findKpiFilterGroup(kpiTitleEl) {
+    let curr = kpiTitleEl ? kpiTitleEl.parentElement : null;
+    for (let i = 0; i < 4 && curr; i++) {
+      const buttons = Array.from(curr.querySelectorAll("button"));
+      const filterBtn = buttons.find((b) => {
+        const t = (b.textContent || "").trim();
+        return t === "Tất cả" || t === "Đạt" || t === "KĐ";
+      });
+      if (filterBtn && filterBtn.parentElement) {
+        return filterBtn.parentElement;
+      }
+      curr = curr.parentElement;
+    }
+    return null;
+  }
+
+  function cleanupLegacyGroups() {
+    document.querySelectorAll(".hni-sheet-link-group").forEach((el) => el.remove());
+  }
+
+  function mountButtons() {
+    injectStyles();
+    cleanupLegacyGroups();
+
+    if (!document.querySelector('[data-sheet-nav="summary-schedule"]')) {
+      const summaryTitle = findHeadingElementByText("Tổng hợp");
+      if (summaryTitle) {
+        const btnSchedule = createSingleButton({
+          role: "schedule-link",
+          slotId: "summary-schedule",
+          text: "Lịch làm",
+          href: currentScheduleUrl,
+          extraClass: "hni-solo-btn--summary"
+        });
+        summaryTitle.insertAdjacentElement("afterend", btnSchedule);
+      }
+    }
+
+    if (!document.querySelector('[data-sheet-nav="kpi-sheet"]')) {
+      const kpiTitle = findKpiTitleElement();
+      const filterGroup = findKpiFilterGroup(kpiTitle);
+      const btnKpi = createSingleButton({
+        role: "kpi-link",
+        slotId: "kpi-sheet",
+        text: "Bảng KPI",
+        href: currentKpiUrl,
+        extraClass: "hni-solo-btn--kpi"
+      });
+
+      if (filterGroup) {
+        filterGroup.insertAdjacentElement("beforebegin", btnKpi);
+      } else if (kpiTitle && kpiTitle.parentElement) {
+        kpiTitle.parentElement.appendChild(btnKpi);
+      }
+    }
+
+    refreshButtonHrefs();
+  }
+
+  function refreshButtonHrefs() {
+    document.querySelectorAll('[data-role="schedule-link"]').forEach((el) => {
+      el.setAttribute("href", currentScheduleUrl);
+    });
+    document.querySelectorAll('[data-role="kpi-link"]').forEach((el) => {
+      el.setAttribute("href", currentKpiUrl);
+    });
+  }
+
+  window.updateHniSheetLinks = function (metaOrData) {
+    if (metaOrData && typeof metaOrData === "object") {
+      if (metaOrData.scheduleUrl) currentScheduleUrl = String(metaOrData.scheduleUrl);
+      if (metaOrData.sheetUrl) currentKpiUrl = String(metaOrData.sheetUrl);
+    }
+    mountButtons();
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mountButtons);
+  } else {
+    mountButtons();
+  }
+
+  const observer = new MutationObserver(() => {
+    if (
+      !document.querySelector('[data-sheet-nav="summary-schedule"]') ||
+      !document.querySelector('[data-sheet-nav="kpi-sheet"]')
+    ) {
+      mountButtons();
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+})();
+
+// === THỜI TIẾT ===
+(function initHeaderLocationWeatherClockWidget() {
+  const WEATHER_REFRESH_MS = 15 * 60 * 1000;
+
+  function injectHeaderBarStyles() {
+    if (document.getElementById("hni-header-weather-clock-style")) return;
+    const style = document.createElement("style");
+    style.id = "hni-header-weather-clock-style";
+    style.textContent = `
+      .hni-header-info-shell {
+        display: inline-flex;
+        align-items: center;
+        margin-left: 16px;
+        margin-right: auto;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        color: #f8fafc;
+        overflow: hidden;
+        backdrop-filter: blur(4px);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+        max-width: 100%;
+      }
+      .hni-header-weather-part {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 13px;
+        font-size: 12px;
+        line-height: 1.25;
+        white-space: nowrap;
+        min-width: 0;
+      }
+      .hni-header-weather-loc {
+        font-weight: 600;
+        color: #ffffff;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .hni-header-weather-sep {
+        color: rgba(248, 250, 252, 0.4);
+      }
+      .hni-header-weather-cond {
+        font-weight: 500;
+        color: #e2e8f0;
+      }
+      .hni-header-weather-btn {
+        background: transparent;
+        border: none;
+        color: #93c5fd;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        padding: 0 2px;
+        text-decoration: underline;
+      }
+      .hni-header-weather-btn:hover {
+        color: #ffffff;
+      }
+      .hni-header-shell-divider {
+        width: 1px;
+        align-self: stretch;
+        background: rgba(255, 255, 255, 0.18);
+        flex-shrink: 0;
+      }
+      .hni-header-clock-part {
+        display: inline-flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 4px 14px;
+        line-height: 1.15;
+        white-space: nowrap;
+        background: rgba(255, 255, 255, 0.03);
+        flex-shrink: 0;
+      }
+      .hni-header-clock-date {
+        font-size: 10.5px;
+        font-weight: 500;
+        color: #cbd5e1;
+        letter-spacing: 0.2px;
+      }
+      .hni-header-clock-time {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: #ffffff;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0.5px;
+        margin-top: 1px;
+      }
+      @media (max-width: 960px) {
+        .hni-header-info-shell {
+          margin-left: 8px;
+        }
+        .hni-header-weather-part {
+          font-size: 11px;
+          padding: 5px 10px;
+          gap: 5px;
+        }
+        .hni-header-clock-part {
+          padding: 3px 10px;
+        }
+        .hni-header-clock-date {
+          font-size: 10px;
+        }
+        .hni-header-clock-time {
+          font-size: 11.5px;
+        }
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function findTopHeaderParts() {
+    const brandTitle = Array.from(document.querySelectorAll("h1, h2, h3, div, span, a")).find(
+      (el) => (el.textContent || "").trim() === "HNI Workers" && el.offsetHeight > 0 && el.offsetHeight < 80
+    );
+    if (!brandTitle) return null;
+
+    let topBar = brandTitle.parentElement;
+    for (let i = 0; i < 5 && topBar; i++) {
+      const hasRightControls = Array.from(topBar.querySelectorAll("button")).some((b) =>
+        /quyền quản trị|đặt lại/i.test((b.textContent || "").trim())
+      );
+      if (hasRightControls) {
+        const children = Array.from(topBar.children);
+        const leftChild = children.find((c) => c.contains(brandTitle));
+        const rightChild = children.find((c) =>
+          Array.from(c.querySelectorAll("button")).some((b) =>
+            /quyền quản trị|đặt lại/i.test((b.textContent || "").trim())
+          )
+        );
+        if (leftChild && rightChild && leftChild !== rightChild) {
+          return { topBar, leftChild, rightChild };
+        }
+      }
+      topBar = topBar.parentElement;
+    }
+    return null;
+  }
+
+  function ensureInfoShell() {
+    injectHeaderBarStyles();
+
+    const oldPill = document.getElementById("hniHeaderWeatherPill");
+    if (oldPill) oldPill.remove();
+
+    let shell = document.getElementById("hniHeaderInfoShell");
+    const parts = findTopHeaderParts();
+    if (!parts) return shell;
+
+    const { topBar, leftChild, rightChild } = parts;
+    topBar.style.display = "flex";
+    topBar.style.alignItems = "center";
+    topBar.style.justifyContent = "flex-start";
+    rightChild.style.marginLeft = "auto";
+
+    if (!shell) {
+      shell = document.createElement("div");
+      shell.id = "hniHeaderInfoShell";
+      shell.className = "hni-header-info-shell";
+      shell.innerHTML = `
+        <div class="hni-header-weather-part" id="hniHeaderWeatherPart">
+          <span class="hni-header-weather-loc">Đang xác định vị trí...</span>
+        </div>
+        <span class="hni-header-shell-divider" aria-hidden="true"></span>
+        <div class="hni-header-clock-part" id="hniHeaderClockPart">
+          <span class="hni-header-clock-date" id="hniClockDate">--/--/----</span>
+          <span class="hni-header-clock-time" id="hniClockTime">--:--:--</span>
+        </div>
+      `;
+    }
+
+    if (shell.parentElement !== topBar || shell.previousElementSibling !== leftChild) {
+      leftChild.insertAdjacentElement("afterend", shell);
+    }
+
+    return shell;
+  }
+
+  function updateDigitalClock() {
+    ensureInfoShell();
+    const dateEl = document.getElementById("hniClockDate");
+    const timeEl = document.getElementById("hniClockTime");
+    if (!dateEl || !timeEl) return;
+
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+
+    const day = pad(now.getDate());
+    const month = pad(now.getMonth() + 1);
+    const year = now.getFullYear();
+
+    const hours = pad(now.getHours());
+    const minutes = pad(now.getMinutes());
+    const seconds = pad(now.getSeconds());
+
+    dateEl.textContent = `${day}/${month}/${year}`;
+    timeEl.textContent = `${hours}:${minutes}:${seconds}`;
+  }
+
+  function mapWeatherCodeVi(code) {
+    const c = Number(code);
+    if (c === 0) return "Trời quang, nắng";
+    if (c === 1) return "Ít mây, nắng nhẹ";
+    if (c === 2) return "Nắng xen mây";
+    if (c === 3) return "Nhiều mây";
+    if (c === 45 || c === 48) return "Sương mù";
+    if (c >= 51 && c <= 55) return "Mưa phùn";
+    if (c >= 56 && c <= 57) return "Mưa phùn lạnh";
+    if (c === 61) return "Mưa nhẹ";
+    if (c === 63) return "Mưa vừa";
+    if (c === 65) return "Mưa to";
+    if (c >= 66 && c <= 67) return "Mưa lạnh";
+    if (c >= 80 && c <= 82) return "Mưa rào";
+    if (c === 95) return "Mưa dông";
+    if (c === 96 || c === 99) return "Mưa dông kèm mưa đá";
+    return "Thời tiết ổn định";
+  }
+
+  function cleanWardName(rawWard) {
+    if (!rawWard) return "";
+    return String(rawWard).trim();
+  }
+
+  function cleanCityName(rawCity, rawState) {
+    const val = String(rawCity || rawState || "").trim();
+    if (!val) return "";
+    return val
+      .replace(/^Thành phố\s+/i, "")
+      .replace(/^Tỉnh\s+/i, "")
+      .trim();
+  }
+
+  async function reverseGeocodeWardCity(lat, lon) {
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+        lat
+      )}&lon=${encodeURIComponent(lon)}&zoom=16&addressdetails=1&accept-language=vi`;
+      const res = await fetch(url, { headers: { Accept: "application/json" } });
+      if (res.ok) {
+        const data = await res.json();
+        const addr = data && data.address ? data.address : {};
+        const ward = cleanWardName(
+          addr.suburb || addr.quarter || addr.neighbourhood || addr.ward || addr.village || addr.hamlet
+        );
+        const city = cleanCityName(addr.city || addr.town || addr.municipality || addr.state);
+        const parts = [ward, city].filter(Boolean);
+        if (parts.length > 0) return parts.join(", ");
+      }
+    } catch (e) {}
+
+    try {
+      const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
+        lat
+      )}&longitude=${encodeURIComponent(lon)}&localityLanguage=vi`;
+      const res2 = await fetch(bdcUrl);
+      if (res2.ok) {
+        const d2 = await res2.json();
+        const ward2 = cleanWardName(d2.locality || "");
+        const city2 = cleanCityName(d2.city || d2.principalSubdivision || "");
+        const parts2 = [ward2, city2].filter(Boolean);
+        if (parts2.length > 0) return parts2.join(", ");
+      }
+    } catch (e) {}
+
+    return `${lat.toFixed(2)}, ${lon.toFixed(2)}`;
+  }
+
+  async function fetchCurrentWeather(lat, lon) {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(
+      lat
+    )}&longitude=${encodeURIComponent(lon)}&current=temperature_2m,weather_code&timezone=auto`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("Không tải được thời tiết");
+    const json = await res.json();
+    const cur = json && json.current ? json.current : {};
+    const temp = cur.temperature_2m !== undefined ? Math.round(Number(cur.temperature_2m)) : null;
+    const condition = mapWeatherCodeVi(cur.weather_code);
+    return { temp, condition };
+  }
+
+  function getBrowserCoords() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error("Trình duyệt không hỗ trợ định vị"));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          resolve({
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude
+          });
+        },
+        (err) => reject(err),
+        { enableHighAccuracy: false, timeout: 8000, maximumAge: 10 * 60 * 1000 }
+      );
+    });
+  }
+
+  async function getIpFallbackCoords() {
+    const res = await fetch("https://api.bigdatacloud.net/data/ip-geolocation");
+    if (!res.ok) throw new Error("Không lấy được vị trí IP");
+    const d = await res.json();
+    const loc = d && d.location ? d.location : {};
+    if (typeof loc.latitude !== "number" || typeof loc.longitude !== "number") {
+      throw new Error("Thiếu tọa độ IP");
+    }
+    const ward = cleanWardName(
+      (loc.localityInfo &&
+        loc.localityInfo.informative &&
+        loc.localityInfo.informative.slice(-1)[0] &&
+        loc.localityInfo.informative.slice(-1)[0].name) ||
+        ""
+    );
+    const city = cleanCityName(loc.city || d.countryName || "");
+    return {
+      lat: loc.latitude,
+      lon: loc.longitude,
+      fallbackLabel: [ward, city].filter(Boolean).join(", ")
+    };
+  }
+
+  function renderWeatherPart(locationText, temp, conditionText, showRetry) {
+    ensureInfoShell();
+    const weatherPartEl = document.getElementById("hniHeaderWeatherPart");
+    if (!weatherPartEl) return;
+
+    const tempPart = temp !== null && !Number.isNaN(temp) ? `${temp}°C` : "";
+    const weatherInfo = [tempPart, conditionText].filter(Boolean).join(" · ");
+    const retryHtml = showRetry
+      ? `<button type="button" class="hni-header-weather-btn" id="hniRetryGeoBtn">Bật GPS</button>`
+      : "";
+
+    weatherPartEl.innerHTML = `
+      <span class="hni-header-weather-loc" title="${locationText}">${locationText}</span>
+      ${weatherInfo ? `<span class="hni-header-weather-sep">|</span><span class="hni-header-weather-cond">${weatherInfo}</span>` : ""}
+      ${retryHtml}
+    `;
+
+    const retryBtn = document.getElementById("hniRetryGeoBtn");
+    if (retryBtn) {
+      retryBtn.addEventListener("click", () => updateLocationAndWeather(true));
+    }
+  }
+
+  async function updateLocationAndWeather(forceGps) {
+    ensureInfoShell();
+
+    try {
+      const coords = await getBrowserCoords();
+      const [placeLabel, weather] = await Promise.all([
+        reverseGeocodeWardCity(coords.lat, coords.lon),
+        fetchCurrentWeather(coords.lat, coords.lon)
+      ]);
+      renderWeatherPart(placeLabel, weather.temp, weather.condition, false);
+      return;
+    } catch (geoErr) {
+      try {
+        const ipInfo = await getIpFallbackCoords();
+        const [placeLabel, weather] = await Promise.all([
+          ipInfo.fallbackLabel ? Promise.resolve(ipInfo.fallbackLabel) : reverseGeocodeWardCity(ipInfo.lat, ipInfo.lon),
+          fetchCurrentWeather(ipInfo.lat, ipInfo.lon)
+        ]);
+        renderWeatherPart(placeLabel || "Vị trí hiện tại", weather.temp, weather.condition, !forceGps);
+      } catch (ipErr) {
+        renderWeatherPart("Chưa lấy được vị trí", null, "", true);
+      }
+    }
+  }
+
+  function boot() {
+    ensureInfoShell();
+    updateDigitalClock();
+    setInterval(updateDigitalClock, 1000);
+
+    updateLocationAndWeather(false);
+    setInterval(() => updateLocationAndWeather(false), WEATHER_REFRESH_MS);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+
+  const observer = new MutationObserver(() => {
+    ensureInfoShell();
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+})();
+
+// === BỎ KÍNH LÚP & RESIZE CÂN ĐỐI 3 MỤC (GIỮ NGUYÊN BẢNG KPI BÊN PHẢI) ===
+(function initBalancedPanelsWithoutZoom() {
+  function injectPanelStyles() {
+    if (document.getElementById("hni-balanced-panels-style")) return;
+    const style = document.createElement("style");
+    style.id = "hni-balanced-panels-style";
+    style.textContent = `
+      [data-hni-zoom-hidden="true"] {
+        display: none !important;
+      }
+
+      /* Mục 1: 1. Biểu đồ KPI Nhân sự */
+      [data-hni-panel="kpi-chart"] {
+        box-sizing: border-box !important;
+        min-height: 325px !important;
+      }
+      [data-hni-panel="kpi-chart"] canvas,
+      [data-hni-panel="kpi-chart"] svg {
+        max-width: 100% !important;
+        width: 100% !important;
+        min-height: 250px !important;
+      }
+
+      /* Hàng chứa Mục 2 & Mục 3 bên trong cột trái */
+      .hni-left-subrow {
+        display: grid !important;
+        grid-template-columns: minmax(340px, 1.02fr) minmax(320px, 1fr) !important;
+        gap: 12px !important;
+        align-items: stretch !important;
+        width: 100% !important;
+      }
+
+      @media (max-width: 1280px) {
+        .hni-left-subrow {
+          grid-template-columns: 1fr !important;
         }
       }
 
-      flushTeam();
-    });
-  } catch (e) {
-    Logger.log("Lỗi đọc KPI tháng hiện tại cột A-T / V-AM: " + e.message);
+      /* Mục 2: 2. So sánh Team 3 miền */
+      [data-hni-panel="region-table"] {
+        box-sizing: border-box !important;
+        min-height: 330px !important;
+        min-width: 0 !important;
+      }
+      [data-hni-panel="region-table"] table {
+        width: 100% !important;
+        table-layout: auto !important;
+        border-collapse: collapse !important;
+      }
+      [data-hni-panel="region-table"] th,
+      [data-hni-panel="region-table"] td {
+        padding: 5px 7px !important;
+        font-size: 11.5px !important;
+        white-space: nowrap !important;
+      }
+
+      /* Mục 3: 3. Biểu đồ So sánh Team */
+      [data-hni-panel="team-chart"] {
+        box-sizing: border-box !important;
+        min-height: 330px !important;
+        min-width: 0 !important;
+      }
+      [data-hni-panel="team-chart"] canvas,
+      [data-hni-panel="team-chart"] svg {
+        max-width: 100% !important;
+        width: 100% !important;
+        min-height: 255px !important;
+      }
+    `;
+    document.head.appendChild(style);
   }
 
-  return {
-    levelMap,
-    kpiMap,
-    sections,
-    extraOverview,
-    sourceSheet: sourceSheets.join(", ")
-  };
-}
+  function findExactCardByTitle(titleText) {
+    const els = Array.from(document.querySelectorAll("h1, h2, h3, h4, strong, span, div"));
+    const heading = els.find(
+      (el) =>
+        el.children.length === 0 &&
+        (el.textContent || "").trim() === titleText &&
+        el.offsetHeight > 0
+    );
+    if (!heading) return null;
 
-function normalizeName_(str) {
-  return String(str || "")
-    .replace(/\(.*?\)/g, "")
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, " ");
-}
+    const otherTitles = ["1. Biểu đồ KPI Nhân sự", "2. So sánh Team 3 miền", "3. Biểu đồ So sánh Team", "KPI TT DVKH"].filter(
+      (t) => t !== titleText
+    );
+
+    let curr = heading.parentElement;
+    let bestMatch = heading.parentElement;
+    for (let i = 0; i < 4 && curr; i++) {
+      const txt = curr.innerText || "";
+      const leaksOtherSection = otherTitles.some((t) => txt.includes(t));
+      if (leaksOtherSection) break;
+      if (curr.querySelector("canvas, svg, table")) {
+        bestMatch = curr;
+      }
+      curr = curr.parentElement;
+    }
+    return bestMatch;
+  }
+
+  function hideZoomButtonsInCard(card) {
+    if (!card) return;
+    card.querySelectorAll("button, a, [role='button'], span, div").forEach((el) => {
+      if (el === card) return;
+      const rect = el.getBoundingClientRect();
+      const hasSvg = Boolean(el.querySelector("svg"));
+      const label = ((el.getAttribute("aria-label") || "") + " " + (el.title || "")).toLowerCase();
+      const text = (el.textContent || "").trim();
+
+      const isMagnifier =
+        (hasSvg && rect.width > 0 && rect.width <= 44 && rect.height > 0 && rect.height <= 44 && !text) ||
+        /zoom|kính lúp|phóng to/i.test(label) ||
+        text === "🔍";
+
+      if (isMagnifier) {
+        el.setAttribute("data-hni-zoom-hidden", "true");
+      }
+    });
+  }
+
+  function applyLayoutBalance() {
+    if (document.body.classList.contains("is-resizing")) return;
+    injectPanelStyles();
+
+    const kpiChartCard = findExactCardByTitle("1. Biểu đồ KPI Nhân sự");
+    const regionTableCard = findExactCardByTitle("2. So sánh Team 3 miền");
+    const teamChartCard = findExactCardByTitle("3. Biểu đồ So sánh Team");
+
+    if (kpiChartCard) {
+      kpiChartCard.setAttribute("data-hni-panel", "kpi-chart");
+      hideZoomButtonsInCard(kpiChartCard);
+    }
+
+    if (regionTableCard) {
+      regionTableCard.setAttribute("data-hni-panel", "region-table");
+      hideZoomButtonsInCard(regionTableCard);
+      regionTableCard.querySelectorAll("*").forEach((sub) => {
+        const s = window.getComputedStyle(sub);
+        if (s.overflowX === "auto" || s.overflowX === "scroll") {
+          sub.style.setProperty("overflow-x", "visible", "important");
+        }
+      });
+    }
+
+    if (teamChartCard) {
+      teamChartCard.setAttribute("data-hni-panel", "team-chart");
+      hideZoomButtonsInCard(teamChartCard);
+    }
+
+    if (
+      regionTableCard &&
+      teamChartCard &&
+      regionTableCard.parentElement === teamChartCard.parentElement &&
+      !(teamChartCard.parentElement.innerText || "").includes("KPI TT DVKH")
+    ) {
+      teamChartCard.parentElement.classList.add("hni-left-subrow");
+    }
+
+    document.querySelectorAll("[role='dialog']").forEach((dlg) => {
+      const txt = dlg.innerText || "";
+      if (/1\. Biểu đồ KPI Nhân sự|2\. So sánh Team 3 miền|3\. Biểu đồ So sánh Team/.test(txt)) {
+        dlg.style.setProperty("display", "none", "important");
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      applyLayoutBalance();
+      setTimeout(() => window.dispatchEvent(new Event("resize")), 250);
+    });
+  } else {
+    applyLayoutBalance();
+    setTimeout(() => window.dispatchEvent(new Event("resize")), 250);
+  }
+
+  let timer = null;
+  const observer = new MutationObserver(() => {
+    clearTimeout(timer);
+    timer = setTimeout(applyLayoutBalance, 80);
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+})();
+
+// === THANH TỔNG QUAN % KPI CÁC TEAM (2 HÀNG + 1 HÀNG TÊN TEAM NGAY DƯỚI "TT DVKH T12") ===
+(function initTeamKpiQuickBar() {
+  const BAR_ID = "hniTeamKpiQuickBar";
+  const STYLE_ID = "hni-team-kpi-quickbar-style";
+  const WRAPPER_ID = "hniKpiStackWrapper";
+  const SUB_TEAM_ROW_ID = "hniSubTeamNameRow";
+
+
+  const TABLE_STRUCT_TAGS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR", "TH", "TD", "COLGROUP", "COL"]);
+
+  let isScrollingProgrammatically = false;
+  let lastRenderSignature = "";
+  let isApplyingDom = false;
+
+  function getCurrentMonthTag() {
+    return "T" + (new Date().getMonth() + 1);
+  }
+
+  function injectQuickBarStyles() {
+    if (document.getElementById(STYLE_ID)) return;
+    const style = document.createElement("style");
+    style.id = STYLE_ID;
+    style.textContent = `
+      #${WRAPPER_ID} {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: stretch !important;
+        gap: 8px !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+        margin-bottom: 8px !important;
+      }
+      .hni-kpi-top-header-row {
+        display: flex !important;
+        flex-direction: row !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 12px !important;
+        flex-wrap: nowrap !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
+      }
+      .hni-kpi-top-left {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 12px !important;
+        min-width: 0 !important;
+        flex: 1 1 auto !important;
+      }
+      .hni-kpi-title-nowrap {
+        white-space: nowrap !important;
+        flex-shrink: 0 !important;
+        font-weight: 700 !important;
+        margin-right: 4px !important;
+      }
+      .hni-kpi-top-left input {
+        max-width: 220px !important;
+        min-width: 150px !important;
+        width: 100% !important;
+      }
+      .hni-kpi-top-right {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 6px !important;
+        flex-shrink: 0 !important;
+        margin-left: auto !important;
+      }
+      #${BAR_ID} {
+        display: flex !important;
+        flex-direction: row !important;
+        align-items: stretch !important;
+        justify-content: space-between !important;
+        gap: 6px !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      .hni-team-chip {
+        flex: 1 1 0;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        padding: 6px 4px;
+        border-radius: 9px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #1e293b;
+        font-size: 11.5px;
+        line-height: 1.2;
+        cursor: pointer;
+        user-select: none;
+        transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+      }
+      .hni-team-chip:hover {
+        background: #eff6ff;
+        border-color: #2563eb;
+        color: #1d4ed8;
+      }
+      .hni-team-chip.is-active {
+        background: #2563eb;
+        border-color: #2563eb;
+        color: #ffffff;
+      }
+      .hni-team-chip-name {
+        width: 100%;
+        text-align: center;
+        font-weight: 600;
+        font-size: 11px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .hni-team-chip-pct {
+        font-weight: 700;
+        font-size: 12px;
+        padding: 1.5px 7px;
+        border-radius: 7px;
+        background: rgba(37, 99, 235, 0.1);
+        color: #1d4ed8;
+        white-space: nowrap;
+      }
+      .hni-team-chip.is-active .hni-team-chip-pct {
+        background: rgba(255, 255, 255, 0.22);
+        color: #ffffff;
+      }
+      #${SUB_TEAM_ROW_ID} {
+        display: block !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
+        margin: 6px 0 4px 0 !important;
+        padding: 4px 8px !important;
+        font-size: 13.5px !important;
+        font-weight: 700 !important;
+        color: #0f172a !important;
+        background: #f8fafc !important;
+        border-left: 3px solid #2563eb !important;
+        border-radius: 4px !important;
+        line-height: 1.35 !important;
+      }
+      .hni-team-target-highlight {
+        outline: 2px solid #2563eb !important;
+        outline-offset: 2px;
+        border-radius: 8px;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function findKpiTitleAndHeaderRow() {
+    const kpiTitle = Array.from(document.querySelectorAll("h1, h2, h3, h4, strong, span, div")).find((el) => {
+      if (el.children.length > 0) return false;
+      const t = (el.textContent || "").trim();
+      return /^KPI\s+TT\s+DVKH(\s+T\d{1,2})?$/i.test(t);
+    });
+    if (!kpiTitle) return { kpiTitle: null, headerRow: null };
+
+    const desiredTitle = "KPI TT DVKH " + getCurrentMonthTag();
+    if ((kpiTitle.textContent || "").trim() !== desiredTitle) {
+      kpiTitle.textContent = desiredTitle;
+    }
+    kpiTitle.classList.add("hni-kpi-title-nowrap");
+
+    let headerRow = kpiTitle.parentElement;
+    for (let i = 0; i < 4 && headerRow; i++) {
+      const hasSearch = Boolean(headerRow.querySelector("input"));
+      const hasFilterBtn = Array.from(headerRow.querySelectorAll("button")).some((b) =>
+        /^(tất cả|đạt|kđ)$/i.test((b.textContent || "").trim())
+      );
+      if (hasSearch && hasFilterBtn) {
+        return { kpiTitle, headerRow };
+      }
+      headerRow = headerRow.parentElement;
+    }
+
+    return { kpiTitle, headerRow: kpiTitle.parentElement };
+  }
+
+  function setupTwoRowHeader(headerRow, kpiTitle, bar) {
+    if (!headerRow || !headerRow.parentElement) return;
+
+    const searchInput = headerRow.querySelector("input");
+    const filterBtn = Array.from(headerRow.querySelectorAll("button")).find((b) =>
+      /^(tất cả|đạt|kđ)$/i.test((b.textContent || "").trim())
+    );
+    if (!kpiTitle || !searchInput || !filterBtn) return;
+
+    const parent = headerRow.parentElement;
+    let stack = document.getElementById(WRAPPER_ID);
+    if (!stack) {
+      stack = document.createElement("div");
+      stack.id = WRAPPER_ID;
+      parent.insertBefore(stack, headerRow);
+    } else if (parent !== stack && stack.parentElement !== parent) {
+      parent.insertBefore(stack, headerRow);
+    }
+
+    if (headerRow.parentElement !== stack) {
+      stack.appendChild(headerRow);
+    }
+
+    headerRow.classList.add("hni-kpi-top-header-row");
+
+    let leftGroup = headerRow.querySelector(":scope > .hni-kpi-top-left");
+    if (!leftGroup) {
+      leftGroup = document.createElement("div");
+      leftGroup.className = "hni-kpi-top-left";
+      headerRow.insertBefore(leftGroup, headerRow.firstChild);
+    }
+    if (kpiTitle.parentElement !== leftGroup) {
+      leftGroup.appendChild(kpiTitle);
+    }
+    const searchWrap =
+      searchInput.parentElement && searchInput.parentElement !== headerRow && searchInput.parentElement !== leftGroup
+        ? searchInput.parentElement
+        : searchInput;
+    if (searchWrap && searchWrap.parentElement !== leftGroup) {
+      leftGroup.appendChild(searchWrap);
+    }
+
+    const kpiSheetBtn = headerRow.querySelector('[data-sheet-nav="kpi-sheet"]');
+    const filterGroup = filterBtn.parentElement && filterBtn.parentElement !== headerRow ? filterBtn.parentElement : filterBtn;
+
+    let rightGroup = headerRow.querySelector(":scope > .hni-kpi-top-right");
+    if (!rightGroup) {
+      rightGroup = document.createElement("div");
+      rightGroup.className = "hni-kpi-top-right";
+      headerRow.appendChild(rightGroup);
+    }
+    if (kpiSheetBtn && kpiSheetBtn.parentElement !== rightGroup) {
+      rightGroup.appendChild(kpiSheetBtn);
+    }
+    if (filterGroup && filterGroup.parentElement !== rightGroup) {
+      rightGroup.appendChild(filterGroup);
+    }
+
+    if (bar && bar.parentElement !== stack) {
+      stack.appendChild(bar);
+    }
+  }
+
+  function findFirstKpiTable() {
+    const tables = Array.from(document.querySelectorAll("table"));
+    return (
+      tables.find((tbl) => {
+        const rect = tbl.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return false;
+        const txt = (tbl.innerText || "").toUpperCase();
+        return txt.includes("MÃ SỐ") && txt.includes("NHÂN SỰ") && txt.includes("TỔNG KPI");
+      }) || null
+    );
+  }
+
+  function findBannerContainerAboveTable(firstTable) {
+    if (!firstTable) return null;
+    const tableRect = firstTable.getBoundingClientRect();
+
+    const bannerLeaf = Array.from(document.querySelectorAll("div, span, p, h1, h2, h3, h4, strong, b, td, th")).find(
+      (el) => {
+        if (el.id === WRAPPER_ID || el.id === BAR_ID || el.id === SUB_TEAM_ROW_ID) return false;
+        if (el.closest("#" + WRAPPER_ID) || el.closest("#" + BAR_ID)) return false;
+        if (el.contains(firstTable) || el.children.length > 0) return false;
+        const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+        if (!/^TT\s*DVKH(\s*T\d{1,2})?$/i.test(txt) || txt.length > 25) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.bottom <= tableRect.top + 24 && tableRect.top - r.bottom <= 180;
+      }
+    );
+
+    if (!bannerLeaf) return null;
+
+    let curr = bannerLeaf;
+    while (curr && curr.parentElement && curr.parentElement !== document.body) {
+      const parent = curr.parentElement;
+      if (
+        !TABLE_STRUCT_TAGS.has(curr.tagName) &&
+        !TABLE_STRUCT_TAGS.has(parent.tagName) &&
+        !curr.contains(firstTable) &&
+        parent.contains(firstTable)
+      ) {
+        return curr;
+      }
+      curr = parent;
+    }
+    return null;
+  }
+
+  function syncRowBelowTtDvkh(items) {
+    const firstTable = findFirstKpiTable();
+    if (!firstTable || !firstTable.parentElement) return null;
+
+    const hniItem = items.find((x) => /hni/i.test(x.name));
+    const teamTitleText = hniItem ? hniItem.name : "Team HNI Thành";
+
+    let subRow = document.getElementById(SUB_TEAM_ROW_ID);
+    if (!subRow) {
+      subRow = document.createElement("div");
+      subRow.id = SUB_TEAM_ROW_ID;
+    }
+    if (subRow.textContent !== teamTitleText) {
+      subRow.textContent = teamTitleText;
+    }
+
+    const bannerBlock = findBannerContainerAboveTable(firstTable);
+    if (bannerBlock && bannerBlock.parentElement) {
+      if (subRow.parentElement !== bannerBlock.parentElement || subRow.previousElementSibling !== bannerBlock) {
+        bannerBlock.insertAdjacentElement("afterend", subRow);
+      }
+      return subRow;
+    }
+
+    let tableAnchor = firstTable;
+    while (tableAnchor.parentElement && TABLE_STRUCT_TAGS.has(tableAnchor.parentElement.tagName)) {
+      tableAnchor = tableAnchor.parentElement;
+    }
+    if (tableAnchor.parentElement) {
+      if (subRow.parentElement !== tableAnchor.parentElement || subRow.nextElementSibling !== tableAnchor) {
+        tableAnchor.parentElement.insertBefore(subRow, tableAnchor);
+      }
+    }
+
+    return subRow;
+  }
+
+  function parsePercentValue(rawText) {
+    if (!rawText) return null;
+    const match = String(rawText).replace(",", ".").match(/-?\d+(?:\.\d+)?\s*%/);
+    if (!match) return null;
+    const num = parseFloat(match[0].replace("%", "").trim());
+    return Number.isFinite(num) ? num : null;
+  }
+
+  function formatPercentText(pctNum) {
+    if (typeof pctNum === "number" && Number.isFinite(pctNum)) {
+      return pctNum.toFixed(2).replace(".", ",") + "%";
+    }
+    return "—";
+  }
+
+  function collectTeamKpiItems() {
+    const clean = (v) => String(v || "").normalize("NFC").replace(/\s+/g, " ").trim().toUpperCase();
+
+    return (window.hniKpiSections || [])
+      .map((sec) => {
+        let name = String(sec.teamName || sec.sheetName || "Team").trim();
+        if (/^TT\s*DVKH(\s*T\d{1,2})?$/i.test(name)) name = "Team HNI Thành";
+
+        const kpiIdx = (sec.headers || []).findIndex((h) => clean(h) === clean("Tổng KPI"));
+        const summaryRow = (sec.rows || []).find((row) =>
+          (row || []).some((c) => /^TỶ LỆ\s*%$/.test(clean(c)))
+        );
+        const pct = kpiIdx >= 0 && summaryRow ? parsePercentValue(summaryRow[kpiIdx]) : null;
+
+        return { name, pct };
+      })
+      .sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
+  }
+
+  function findTeamTargetElement(teamName) {
+    const cleanTarget = teamName.trim().toLowerCase();
+
+    if (cleanTarget.includes("hni")) {
+      const subRow = document.getElementById(SUB_TEAM_ROW_ID);
+      if (subRow) return subRow;
+    }
+
+    const allEls = Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, strong, div, span, p, td, th"));
+    const matches = allEls.filter((el) => {
+      if (el.closest("#" + BAR_ID) || el.closest("#" + WRAPPER_ID) || el.id === SUB_TEAM_ROW_ID) return false;
+      if (el.offsetHeight <= 0 || el.offsetWidth <= 0) return false;
+      const txt = (el.textContent || "").trim().toLowerCase();
+      if (!txt) return false;
+      const isExactOrPrefix =
+        txt === cleanTarget || txt.startsWith(cleanTarget + " ") || txt.startsWith(cleanTarget + " -");
+      if (!isExactOrPrefix) return false;
+      const inRegionCompare = Boolean(el.closest("table")) && (el.closest("table").innerText || "").includes("RANK");
+      return !inRegionCompare;
+    });
+
+    const leafOrHeading =
+      matches.find((el) => el.children.length === 0 && el.tagName !== "TD") || matches[0] || null;
+
+    if (leafOrHeading) {
+      let box = leafOrHeading.parentElement;
+      for (let i = 0; i < 3 && box; i++) {
+        if (box.querySelector("table") && box.getBoundingClientRect().height >= 90) {
+          return box;
+        }
+        box = box.parentElement;
+      }
+      return leafOrHeading;
+    }
+
+    return null;
+  }
+
+  function findScrollableContainer(el) {
+    let curr = el ? el.parentElement : null;
+    while (curr && curr !== document.body && curr !== document.documentElement) {
+      const st = window.getComputedStyle(curr);
+      const overflowY = st.overflowY;
+      if ((overflowY === "auto" || overflowY === "scroll") && curr.scrollHeight > curr.clientHeight + 30) {
+        return curr;
+      }
+      curr = curr.parentElement;
+    }
+    return null;
+  }
+
+  function scrollToTeamSection(teamName, chipEl) {
+    document.querySelectorAll("#" + BAR_ID + " .hni-team-chip").forEach((c) => c.classList.remove("is-active"));
+    if (chipEl) chipEl.classList.add("is-active");
+
+    const target = findTeamTargetElement(teamName);
+    if (!target) return;
+
+    isScrollingProgrammatically = true;
+    const scroller = findScrollableContainer(target);
+
+    if (scroller) {
+      const scrollerRect = scroller.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const targetTop = scroller.scrollTop + (targetRect.top - scrollerRect.top) - 10;
+      scroller.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+    } else {
+      const y = target.getBoundingClientRect().top + window.scrollY - 80;
+      window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+    }
+
+    target.classList.add("hni-team-target-highlight");
+    setTimeout(() => {
+      target.classList.remove("hni-team-target-highlight");
+      isScrollingProgrammatically = false;
+    }, 900);
+  }
+
+  function renderTeamKpiQuickBar() {
+    if (isScrollingProgrammatically || isApplyingDom) return;
+    isApplyingDom = true;
+    try {
+      injectQuickBarStyles();
+
+      const { kpiTitle, headerRow } = findKpiTitleAndHeaderRow();
+      if (!headerRow || !headerRow.parentElement) return;
+
+      const items = collectTeamKpiItems();
+      const signature = items.map((x) => x.name + ":" + formatPercentText(x.pct)).join("|");
+      let bar = document.getElementById(BAR_ID);
+
+      if (!bar) {
+        bar = document.createElement("div");
+        bar.id = BAR_ID;
+        bar.setAttribute("role", "navigation");
+        bar.setAttribute("aria-label", "KPI tổng quan các team");
+        lastRenderSignature = "";
+      }
+
+      setupTwoRowHeader(headerRow, kpiTitle, bar);
+
+      if (items.length > 0 && (signature !== lastRenderSignature || bar.children.length !== items.length)) {
+        lastRenderSignature = signature;
+        const activeName = (bar.querySelector(".hni-team-chip.is-active .hni-team-chip-name")?.textContent || "").trim();
+
+        bar.innerHTML = "";
+        items.forEach((item) => {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "hni-team-chip" + (activeName === item.name ? " is-active" : "");
+          chip.title = item.name + " — " + formatPercentText(item.pct);
+
+          const nameSpan = document.createElement("span");
+          nameSpan.className = "hni-team-chip-name";
+          nameSpan.textContent = item.name;
+
+          const pctSpan = document.createElement("span");
+          pctSpan.className = "hni-team-chip-pct";
+          pctSpan.textContent = formatPercentText(item.pct);
+
+          chip.appendChild(nameSpan);
+          chip.appendChild(pctSpan);
+          chip.addEventListener("click", () => scrollToTeamSection(item.name, chip));
+          bar.appendChild(chip);
+        });
+      }
+
+    } catch (err) {
+      console.warn("Thanh KPI team:", err);
+    } finally {
+      isApplyingDom = false;
+    }
+  }
+
+  function scheduleInitialSync() {
+    renderTeamKpiQuickBar();
+    setTimeout(renderTeamKpiQuickBar, 400);
+    setTimeout(renderTeamKpiQuickBar, 1200);
+    setTimeout(renderTeamKpiQuickBar, 2500);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", scheduleInitialSync);
+  } else {
+    scheduleInitialSync();
+  }
+
+  window.addEventListener("hni:kpi-data", renderTeamKpiQuickBar);
+
+  let debounceTimer = null;
+  const observer = new MutationObserver((mutations) => {
+    if (isApplyingDom || isScrollingProgrammatically) return;
+    const isSelfChange = mutations.every((m) => {
+      const t = m.target;
+      if (!(t instanceof Element)) return false;
+      return (
+        Boolean(t.closest("#" + WRAPPER_ID)) ||
+        t.id === SUB_TEAM_ROW_ID ||
+        t.classList.contains("hni-team-target-highlight")
+      );
+    });
+    if (isSelfChange) return;
+
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(renderTeamKpiQuickBar, 250);
+  });
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["class"]
+  });
+})();
+
+// === NÚT NHỎ QUAY LẠI ĐẦU TRANG (GÓC DƯỚI PHẢI) ===
+(function initBackToTopButton() {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.textContent = "↑";
+  btn.title = "Về đầu trang";
+  btn.setAttribute("aria-label", "Về đầu trang");
+  btn.style.cssText =
+    "position:fixed;right:20px;bottom:16px;width:32px;height:32px;padding:0;border:0;border-radius:50%;" +
+    "background:#2563eb;color:#fff;font-size:17px;line-height:32px;cursor:pointer;z-index:900;" +
+    "box-shadow:0 2px 8px rgba(0,0,0,.25);display:none;";
+  document.body.appendChild(btn);
+
+  // Trang có thể cuộn cả cửa sổ hoặc cuộn riêng từng cột, nên theo dõi tất cả
+  const scrolled = new Set();
+
+  document.addEventListener("scroll", (e) => {
+    const el = e.target === document ? document.scrollingElement || document.documentElement : e.target;
+    if (el.scrollTop > 200) scrolled.add(el);
+    else scrolled.delete(el);
+    btn.style.display = scrolled.size ? "block" : "none";
+  }, true);
+
+  btn.addEventListener("click", () => {
+    scrolled.forEach((el) => el.scrollTo({ top: 0, behavior: "smooth" }));
+  });
+})();
+
+// === MỤC Q&A: NHÂN VIÊN HỎI, TRẢ LỜI THEO TÀI LIỆU ===
+(function initQaTool() {
+  const QA_TITLE = "Q&A"; // đổi tên mục tại đây
+  // Cùng địa chỉ Apps Script ở đầu file (đổi thì sửa cả hai chỗ)
+  const API_URL = "https://script.google.com/macros/s/AKfycby0PTjG5Dureb1komzO6FmZljOQ2krq6t9kypiA54scJ5SEvly6XV-lkSncZ-Q5wHdVlA/exec";
+
+  const dashboardBtn = document.getElementById("tabDashboardBtn");
+  const toolsWrap = document.getElementById("toolsDropdownWrap");
+  const splitView = document.getElementById("splitWorkspace");
+  if (!dashboardBtn || !toolsWrap || !splitView) return;
+
+  const style = document.createElement("style");
+  style.textContent = `
+    #qaPanel{display:none;grid-template-columns:minmax(280px,2fr) 3fr;gap:12px;padding:12px;box-sizing:border-box;width:100%}
+    .qa-box{background:#fff;color:#0f172a;border:1px solid #e2e8f0;border-radius:12px;padding:16px;min-width:0;min-height:calc(100vh - 190px);box-sizing:border-box}
+    .qa-box h2{margin:0 0 12px;font-size:16px}
+    #qaPanel input,#qaPanel textarea{width:100%;box-sizing:border-box;padding:9px 11px;margin-bottom:8px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;font-size:13px;background:#fff;color:#0f172a}
+    #qaPanel textarea{resize:vertical;min-height:160px}
+    #qaPanel button,#qaLibrary button{padding:7px 14px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:700;cursor:pointer}
+    #qaPanel button:disabled,#qaLibrary button:disabled{opacity:.6;cursor:wait}
+    .qa-answer{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;font-size:14px}
+    .qa-answer:empty::before{content:"Câu trả lời sẽ hiển thị ở đây.";color:#94a3b8}
+    @media (max-width:800px){#qaPanel{grid-template-columns:1fr}.qa-box{min-height:0}}
+    #qaLibrary{width:100%;box-sizing:border-box;border-top:1px solid #e2e8f0;margin-top:12px;padding-top:12px;font-size:12.5px}
+    #qaLibrary h3{margin:0 0 8px;font-size:13.5px}
+    #qaLibrary input{display:block;max-width:100%;margin-bottom:8px}
+    #qaFileList{max-height:220px;overflow:auto}
+    .qa-file{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #f1f5f9;overflow-wrap:anywhere}
+  `;
+  document.head.appendChild(style);
+
+  const tab = document.createElement("button");
+  tab.type = "button";
+  tab.className = dashboardBtn.className.replace(/\bactive\b/, "").trim();
+  tab.textContent = "💬 " + QA_TITLE;
+  toolsWrap.insertAdjacentElement("afterend", tab);
+
+  const panel = document.createElement("section");
+  panel.id = "qaPanel";
+  panel.innerHTML = `
+    <div class="qa-box">
+      <h2>Đặt câu hỏi</h2>
+      <input id="qaCode" type="password" placeholder="Mã nội bộ" autocomplete="off">
+      <textarea id="qaQuestion" maxlength="1000" placeholder="Ví dụ: API Retail KiotViet đã hỗ trợ tạo hàng hóa chưa?"></textarea>
+      <button type="button" id="qaAskBtn">Hỏi</button>
+    </div>
+    <div class="qa-box">
+      <h2>Câu trả lời</h2>
+      <div class="qa-answer" id="qaAnswer" aria-live="polite"></div>
+    </div>`;
+  splitView.insertAdjacentElement("afterend", panel);
+
+  // Kho tài liệu nằm trong cửa sổ "Quyền Quản Trị", chỉ hiện sau khi nhập đúng mật khẩu
+  const library = document.createElement("div");
+  library.id = "qaLibrary";
+  library.innerHTML = `
+    <h3>Kho tài liệu Q&amp;A</h3>
+    <input id="qaFile" type="file" multiple accept=".pdf,.txt,.md,.csv,.json,.yaml,.yml">
+    <button type="button" id="qaUploadBtn">Tải lên kho</button>
+    <div id="qaStatus"></div>
+    <div id="qaFileList"></div>`;
+  const adminStep = document.getElementById("adminTabsStep");
+  if (adminStep) {
+    adminStep.appendChild(library);
+    adminStep.style.maxHeight = "65vh";
+    adminStep.style.overflowY = "auto";
+  }
+  const $ = (id) => panel.querySelector("#" + id) || library.querySelector("#" + id);
+  let adminPass = "";
+  try { $("qaCode").value = localStorage.getItem("hni_qa_code") || ""; } catch (e) {}
+
+  function showQa(show) {
+    panel.style.display = show ? "grid" : "none";
+    tab.classList.toggle("active", show);
+    if (!show) return;
+    splitView.style.display = "none";
+    ["filterWorkspace", "dedupWorkspace"].forEach((id) => document.getElementById(id)?.classList.remove("active"));
+    ["tabDashboardBtn", "toolsDropdownBtn"].forEach((id) => document.getElementById(id)?.classList.remove("active"));
+  }
+  tab.addEventListener("click", () => showQa(true));
+  ["tabDashboardBtn", "openFilterToolMenuItem", "openDedupToolMenuItem"].forEach((id) =>
+    document.getElementById(id)?.addEventListener("click", () => showQa(false))
+  );
+
+  // Gửi bằng POST kiểu text/plain để Apps Script nhận được file lớn
+  async function post(payload) {
+    const res = await fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(payload)
+    });
+    let data;
+    try { data = await res.json(); } catch (e) { throw new Error("Apps Script chưa được cài phần Q&A hoặc chưa deploy bản mới."); }
+    if (data.error) throw new Error(data.error);
+    return data;
+  }
+
+  async function run(button, output, waiting, task) {
+    button.disabled = true;
+    output.textContent = waiting;
+    try {
+      output.textContent = await task();
+    } catch (err) {
+      output.textContent = "Lỗi: " + err.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  $("qaAskBtn").addEventListener("click", () => {
+    const question = $("qaQuestion").value.trim();
+    if (!question) return $("qaQuestion").focus();
+    if (!$("qaCode").value.trim()) {
+      $("qaAnswer").textContent = "Bạn chưa nhập mã nội bộ.";
+      return $("qaCode").focus();
+    }
+    run($("qaAskBtn"), $("qaAnswer"), "Đang tìm trong tài liệu...", async () => {
+      const code = $("qaCode").value.trim();
+      const data = await post({ action: "qaAsk", code, question });
+      try { localStorage.setItem("hni_qa_code", code); } catch (e) {}
+      return data.answer;
+    });
+  });
+
+  function renderFiles(files) {
+    const list = $("qaFileList");
+    list.textContent = "";
+    files.forEach((f) => {
+      const row = document.createElement("div");
+      row.className = "qa-file";
+      const name = document.createElement("span");
+      name.textContent = f.name + " (" + Math.ceil(f.size / 1024) + " KB)";
+      const del = document.createElement("button");
+      del.type = "button";
+      del.textContent = "Xóa";
+      let armed = false;
+      del.addEventListener("click", () => {
+        if (!armed) { armed = true; del.textContent = "Bấm lần nữa để xóa"; return; }
+        admin(del, { action: "qaDelete", id: f.id });
+      });
+      row.append(name, del);
+      list.appendChild(row);
+    });
+  }
+
+  function admin(button, payload) {
+    run(button, $("qaStatus"), "Đang xử lý...", async () => {
+      const data = await post({ ...payload, passcode: adminPass });
+      renderFiles(data.files);
+      return "Đang có " + data.files.length + " tài liệu trong kho.";
+    });
+  }
+
+  window.addEventListener("hni:admin-ok", (e) => {
+    adminPass = e.detail;
+    admin($("qaUploadBtn"), { action: "qaList" });
+  });
+  window.addEventListener("hni:admin-reset", () => {
+    adminPass = "";
+    $("qaFile").value = "";
+    $("qaStatus").textContent = "";
+    $("qaFileList").textContent = "";
+  });
+
+  const readBase64 = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+    reader.onerror = () => reject(new Error("Không đọc được file " + file.name));
+    reader.readAsDataURL(file);
+  });
+
+  $("qaUploadBtn").addEventListener("click", () => {
+    const files = Array.from($("qaFile").files);
+    if (!files.length) { $("qaStatus").textContent = "Bạn chưa chọn file."; return; }
+    const tooBig = files.find((f) => f.size > 8 * 1024 * 1024);
+    if (tooBig) { $("qaStatus").textContent = tooBig.name + " vượt quá 8 MB."; return; }
+    run($("qaUploadBtn"), $("qaStatus"), "Đang tải lên...", async () => {
+      let data;
+      for (const file of files) {
+        $("qaStatus").textContent = "Đang tải lên " + file.name + "...";
+        data = await post({ action: "qaUpload", passcode: adminPass, name: file.name, data: await readBase64(file) });
+        renderFiles(data.files);
+      }
+      $("qaFile").value = "";
+      return "Đã lưu. Kho đang có " + data.files.length + " tài liệu.";
+    });
+  });
+})();
