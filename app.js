@@ -2546,3 +2546,151 @@
     scrolled.forEach((el) => el.scrollTo({ top: 0, behavior: "smooth" }));
   });
 })();
+
+// === MỤC Q&A: NHÂN VIÊN HỎI, TRẢ LỜI THEO TÀI LIỆU ===
+(function initQaTool() {
+  const QA_TITLE = "Q&A"; // đổi tên mục tại đây
+  // Cùng địa chỉ Apps Script ở đầu file (đổi thì sửa cả hai chỗ)
+  const API_URL = "https://script.google.com/macros/s/AKfycby0PTjG5Dureb1komzO6FmZljOQ2krq6t9kypiA54scJ5SEvly6XV-lkSncZ-Q5wHdVlA/exec";
+
+  const dashboardBtn = document.getElementById("tabDashboardBtn");
+  const toolsWrap = document.getElementById("toolsDropdownWrap");
+  const splitView = document.getElementById("splitWorkspace");
+  if (!dashboardBtn || !toolsWrap || !splitView) return;
+
+  const style = document.createElement("style");
+  style.textContent = `
+    #qaPanel{display:none;max-width:820px;margin:16px auto;padding:18px;background:#fff;color:#0f172a;border:1px solid #e2e8f0;border-radius:12px;box-sizing:border-box}
+    #qaPanel h2{margin:0 0 12px;font-size:17px}
+    #qaPanel input,#qaPanel textarea{width:100%;box-sizing:border-box;padding:9px 11px;margin-bottom:8px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;font-size:13px;background:#fff;color:#0f172a}
+    #qaPanel button{padding:7px 14px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:700;cursor:pointer}
+    #qaPanel button:disabled{opacity:.6;cursor:wait}
+    .qa-answer{margin-top:12px;padding:12px;background:#f1f5f9;border-radius:8px;white-space:pre-wrap;line-height:1.55;font-size:13.5px}
+    .qa-answer:empty{display:none}
+    #qaPanel details{margin-top:18px;border-top:1px solid #e2e8f0;padding-top:12px;font-size:13px}
+    #qaPanel summary{cursor:pointer;font-weight:700;margin-bottom:10px}
+    .qa-file{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #f1f5f9}
+  `;
+  document.head.appendChild(style);
+
+  const tab = document.createElement("button");
+  tab.type = "button";
+  tab.className = dashboardBtn.className.replace(/\bactive\b/, "").trim();
+  tab.textContent = "💬 " + QA_TITLE;
+  toolsWrap.insertAdjacentElement("afterend", tab);
+
+  const panel = document.createElement("section");
+  panel.id = "qaPanel";
+  panel.innerHTML = `
+    <h2>${QA_TITLE} - Hỏi đáp theo tài liệu</h2>
+    <input id="qaCode" type="password" placeholder="Mã nội bộ" autocomplete="off">
+    <textarea id="qaQuestion" rows="3" maxlength="1000" placeholder="Ví dụ: API Retail KiotViet đã hỗ trợ tạo hàng hóa chưa?"></textarea>
+    <button type="button" id="qaAskBtn">Hỏi</button>
+    <div class="qa-answer" id="qaAnswer" aria-live="polite"></div>
+    <details>
+      <summary>Quản trị tài liệu</summary>
+      <input id="qaPass" type="password" placeholder="Mật khẩu quản trị" autocomplete="off">
+      <input id="qaFile" type="file" accept=".pdf,.txt,.md,.csv,.json,.yaml,.yml">
+      <button type="button" id="qaUploadBtn">Tải lên</button>
+      <button type="button" id="qaListBtn">Xem danh sách</button>
+      <div id="qaStatus"></div>
+      <div id="qaFileList"></div>
+    </details>`;
+  splitView.insertAdjacentElement("afterend", panel);
+
+  const $ = (id) => panel.querySelector("#" + id);
+  try { $("qaCode").value = localStorage.getItem("hni_qa_code") || ""; } catch (e) {}
+
+  function showQa(show) {
+    panel.style.display = show ? "block" : "none";
+    tab.classList.toggle("active", show);
+    if (!show) return;
+    splitView.style.display = "none";
+    ["filterWorkspace", "dedupWorkspace"].forEach((id) => document.getElementById(id)?.classList.remove("active"));
+    ["tabDashboardBtn", "toolsDropdownBtn"].forEach((id) => document.getElementById(id)?.classList.remove("active"));
+  }
+  tab.addEventListener("click", () => showQa(true));
+  ["tabDashboardBtn", "openFilterToolMenuItem", "openDedupToolMenuItem"].forEach((id) =>
+    document.getElementById(id)?.addEventListener("click", () => showQa(false))
+  );
+
+  // Gửi bằng POST kiểu text/plain để Apps Script nhận được file lớn
+  async function post(payload) {
+    const res = await fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(payload)
+    });
+    let data;
+    try { data = await res.json(); } catch (e) { throw new Error("Apps Script chưa được cài phần Q&A hoặc chưa deploy bản mới."); }
+    if (data.error) throw new Error(data.error);
+    return data;
+  }
+
+  async function run(button, output, waiting, task) {
+    button.disabled = true;
+    output.textContent = waiting;
+    try {
+      output.textContent = await task();
+    } catch (err) {
+      output.textContent = "Lỗi: " + err.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  $("qaAskBtn").addEventListener("click", () => {
+    const question = $("qaQuestion").value.trim();
+    if (!question) return $("qaQuestion").focus();
+    run($("qaAskBtn"), $("qaAnswer"), "Đang tìm trong tài liệu...", async () => {
+      const code = $("qaCode").value.trim();
+      const data = await post({ action: "qaAsk", code, question });
+      try { localStorage.setItem("hni_qa_code", code); } catch (e) {}
+      return data.answer;
+    });
+  });
+
+  function renderFiles(files) {
+    const list = $("qaFileList");
+    list.textContent = "";
+    files.forEach((f) => {
+      const row = document.createElement("div");
+      row.className = "qa-file";
+      const name = document.createElement("span");
+      name.textContent = f.name + " (" + Math.ceil(f.size / 1024) + " KB)";
+      const del = document.createElement("button");
+      del.type = "button";
+      del.textContent = "Xóa";
+      let armed = false;
+      del.addEventListener("click", () => {
+        if (!armed) { armed = true; del.textContent = "Bấm lần nữa để xóa"; return; }
+        admin(del, { action: "qaDelete", id: f.id });
+      });
+      row.append(name, del);
+      list.appendChild(row);
+    });
+  }
+
+  function admin(button, payload) {
+    run(button, $("qaStatus"), "Đang xử lý...", async () => {
+      const data = await post({ ...payload, passcode: $("qaPass").value.trim() });
+      renderFiles(data.files);
+      return "Đang có " + data.files.length + " tài liệu.";
+    });
+  }
+
+  $("qaListBtn").addEventListener("click", () => admin($("qaListBtn"), { action: "qaList" }));
+
+  $("qaUploadBtn").addEventListener("click", () => {
+    const file = $("qaFile").files[0];
+    if (!file) { $("qaStatus").textContent = "Bạn chưa chọn file."; return; }
+    if (file.size > 8 * 1024 * 1024) { $("qaStatus").textContent = "File vượt quá 8 MB."; return; }
+    const reader = new FileReader();
+    reader.onload = () => admin($("qaUploadBtn"), {
+      action: "qaUpload",
+      name: file.name,
+      data: String(reader.result).split(",")[1] || ""
+    });
+    reader.readAsDataURL(file);
+  });
+})();
