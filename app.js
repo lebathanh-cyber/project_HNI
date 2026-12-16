@@ -149,6 +149,7 @@
 
   function applySavedSplitWidth() {
     if (!splitWorkspace || !leftPane || !resizer) return;
+    if (document.body.classList.contains("is-resizing")) return;
     if (window.innerWidth <= 960) {
       leftPane.style.width = "";
       return;
@@ -172,12 +173,21 @@
     let isDragging = false;
     let startX = 0;
     let startLeftWidth = 0;
+    let nextLeft = 0;
+    let frameId = 0;
+
+    function paintWidth() {
+      frameId = 0;
+      leftPane.style.width = nextLeft + "px";
+    }
 
     resizer.addEventListener("pointerdown", function (e) {
       if (window.innerWidth <= 960) return;
       isDragging = true;
       startX = e.clientX;
       startLeftWidth = leftPane.getBoundingClientRect().width;
+      nextLeft = startLeftWidth;
+      leftPane.style.transition = "none";
       resizer.classList.add("dragging");
       document.body.classList.add("is-resizing");
       resizer.setPointerCapture(e.pointerId);
@@ -188,13 +198,16 @@
       const totalW = splitWorkspace.clientWidth;
       const deltaX = e.clientX - startX;
       const maxLeft = Math.max(MIN_LEFT, totalW - MIN_RIGHT - RESIZER_SIZE);
-      const nextLeft = Math.max(MIN_LEFT, Math.min(startLeftWidth + deltaX, maxLeft));
-      leftPane.style.width = nextLeft + "px";
+      nextLeft = Math.max(MIN_LEFT, Math.min(startLeftWidth + deltaX, maxLeft));
+      if (!frameId) frameId = requestAnimationFrame(paintWidth);
     });
 
     function stopDragging(e) {
       if (!isDragging) return;
       isDragging = false;
+      if (frameId) cancelAnimationFrame(frameId);
+      paintWidth();
+      leftPane.style.transition = "";
       resizer.classList.remove("dragging");
       document.body.classList.remove("is-resizing");
       if (e && resizer.hasPointerCapture && resizer.hasPointerCapture(e.pointerId)) {
@@ -1906,6 +1919,7 @@
   }
 
   function applyLayoutBalance() {
+    if (document.body.classList.contains("is-resizing")) return;
     injectPanelStyles();
 
     const kpiChartCard = findExactCardByTitle("1. Biểu đồ KPI Nhân sự");
@@ -1948,8 +1962,6 @@
         dlg.style.setProperty("display", "none", "important");
       }
     });
-
-    window.dispatchEvent(new Event("resize"));
   }
 
   if (document.readyState === "loading") {
@@ -2504,5 +2516,33 @@
     subtree: true,
     attributes: true,
     attributeFilter: ["class"]
+  });
+})();
+
+// === NÚT NHỎ QUAY LẠI ĐẦU TRANG (GÓC DƯỚI PHẢI) ===
+(function initBackToTopButton() {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.textContent = "↑";
+  btn.title = "Về đầu trang";
+  btn.setAttribute("aria-label", "Về đầu trang");
+  btn.style.cssText =
+    "position:fixed;right:20px;bottom:16px;width:32px;height:32px;padding:0;border:0;border-radius:50%;" +
+    "background:#2563eb;color:#fff;font-size:17px;line-height:32px;cursor:pointer;z-index:900;" +
+    "box-shadow:0 2px 8px rgba(0,0,0,.25);display:none;";
+  document.body.appendChild(btn);
+
+  // Trang có thể cuộn cả cửa sổ hoặc cuộn riêng từng cột, nên theo dõi tất cả
+  const scrolled = new Set();
+
+  document.addEventListener("scroll", (e) => {
+    const el = e.target === document ? document.scrollingElement || document.documentElement : e.target;
+    if (el.scrollTop > 200) scrolled.add(el);
+    else scrolled.delete(el);
+    btn.style.display = scrolled.size ? "block" : "none";
+  }, true);
+
+  btn.addEventListener("click", () => {
+    scrolled.forEach((el) => el.scrollTo({ top: 0, behavior: "smooth" }));
   });
 })();
