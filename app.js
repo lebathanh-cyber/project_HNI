@@ -2548,3 +2548,320 @@
     scrolled.forEach((el) => el.scrollTo({ top: 0, behavior: "smooth" }));
   });
 })();
+
+// === CỘT QC (ĐẾM SỐ LẦN LỖI TRONG THÁNG THỰC TẾ TỪ SHEET DATA QC) ===
+(function initQcErrorColumn() {
+  const QC_SHEET_ID = "1gHpj0I0NrOgpAzANSQWKmviPAXAeR2ivpZqoCAEJG3I";
+  const QC_SHEET_NAME = "Data";
+  const QC_STYLE_ID = "hni-qc-col-style";
+
+  let qcByMs = new Map();
+  let qcByName = new Map();
+  let qcDetailsByMs = new Map();
+  let qcDetailsByName = new Map();
+  let qcLoadedMonth = "";
+  let isFetching = false;
+  let isApplying = false;
+
+  function getCurrentMonthLabels() {
+    const now = new Date();
+    const m = now.getMonth() + 1;
+    const y = now.getFullYear();
+    return {
+      key: `${m}/${y}`,
+      prefix: `tháng ${m}/${y}`
+    };
+  }
+
+  function normalizeText(str) {
+    return String(str || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/Đ/g, "D")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+  }
+
+  function normalizeMs(val) {
+    return String(val || "").replace(/\.0$/, "").trim();
+  }
+
+  function injectQcStyles() {
+    if (document.getElementById(QC_STYLE_ID)) return;
+    const style = document.createElement("style");
+    style.id = QC_STYLE_ID;
+    style.textContent = `
+      .hni-qc-col-cell {
+        text-align: center !important;
+        white-space: nowrap !important;
+        width: 52px;
+      }
+      .hni-qc-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 24px;
+        height: 20px;
+        padding: 0 7px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        line-height: 1;
+      }
+      .hni-qc-badge.has-err {
+        background: #fee2e2;
+        color: #dc2626;
+        border: 1px solid #fecaca;
+      }
+      .hni-qc-badge.no-err {
+        background: #f1f5f9;
+        color: #64748b;
+        border: 1px solid #e2e8f0;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function parseGvizJson(rawText) {
+    const start = rawText.indexOf("{");
+    const end = rawText.lastIndexOf("}");
+    if (start < 0 || end <= start) return null;
+    return JSON.parse(rawText.slice(start, end + 1));
+  }
+
+  function fetchQcCounts() {
+    const { key, prefix } = getCurrentMonthLabels();
+    if (isFetching) return;
+    isFetching = true;
+
+    const url =
+      `https://docs.google.com/spreadsheets/d/${QC_SHEET_ID}/gviz/tq` +
+      `?sheet=${encodeURIComponent(QC_SHEET_NAME)}&tqx=out:json&_=${Date.now()}`;
+
+    fetch(url)
+      .then((res) => {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.text();
+      })
+      .then((txt) => {
+        const json = parseGvizJson(txt);
+        const rows = (json && json.table && json.table.rows) || [];
+        const nextByMs = new Map();
+        const nextByName = new Map();
+        const nextDetailsMs = new Map();
+        const nextDetailsName = new Map();
+
+        rows.forEach((r) => {
+          const cells = (r && r.c) || [];
+          const monthRaw = cells[0] ? (cells[0].f || cells[0].v || "") : "";
+          const msRaw = cells[1] ? (cells[1].f || cells[1].v || "") : "";
+          const nameRaw = cells[3] ? (cells[3].f || cells[3].v || "") : "";
+          const ticketRaw = cells[4] ? (cells[4].f || cells[4].v || "") : "";
+          const contentRaw = cells[6] ? (cells[6].f || cells[6].v || "") : "";
+
+          const monthNorm = String(monthRaw || "").replace(/\s+/g, " ").trim().toLowerCase();
+          if (!monthNorm || monthNorm === "tháng") return;
+
+          const isCurrentMonth =
+            monthNorm === prefix ||
+            monthNorm.endsWith(" " + key) ||
+            monthNorm === key;
+          if (!isCurrentMonth) return;
+
+          const ms = normalizeMs(msRaw);
+          const nameNorm = normalizeText(nameRaw);
+          const noteLine = [String(ticketRaw || "").trim(), String(contentRaw || "").trim()]
+            .filter(Boolean)
+            .join(": ");
+
+          if (ms) {
+            nextByMs.set(ms, (nextByMs.get(ms) || 0) + 1);
+            if (noteLine) {
+              const arr = nextDetailsMs.get(ms) || [];
+              arr.push(noteLine);
+              nextDetailsMs.set(ms, arr);
+            }
+          }
+          if (nameNorm) {
+            nextByName.set(nameNorm, (nextByName.get(nameNorm) || 0) + 1);
+            if (noteLine) {
+              const arr = nextDetailsName.get(nameNorm) || [];
+              arr.push(noteLine);
+              nextDetailsName.set(nameNorm, arr);
+            }
+          }
+        });
+
+        qcByMs = nextByMs;
+        qcByName = nextByName;
+        qcDetailsByMs = nextDetailsMs;
+        qcDetailsByName = nextDetailsName;
+        qcLoadedMonth = key;
+        renderQcColumn();
+      })
+      .catch((err) => {
+        console.warn("Không tải được dữ liệu QC:", err);
+      })
+      .finally(() => {
+        isFetching = false;
+      });
+  }
+
+  function findShiftSummaryTable() {
+    const tables = Array.from(document.querySelectorAll("table"));
+    return (
+      tables.find((tbl) => {
+        const ths = Array.from(tbl.querySelectorAll("thead th")).map((th) =>
+          (th.textContent || "").replace(/\s+/g, " ").trim().toUpperCase()
+        );
+        return (
+          ths.includes("MÃ SỐ") &&
+          ths.includes("NHÂN SỰ") &&
+          ths.includes("LEVEL") &&
+          ths.includes("CA TRỰC") &&
+          ths.includes("KPI")
+        );
+      }) || null
+    );
+  }
+
+  function getQcInfoForRow(msText, nameText) {
+    const ms = normalizeMs(msText);
+    if (ms && qcByMs.has(ms)) {
+      return {
+        count: qcByMs.get(ms),
+        details: qcDetailsByMs.get(ms) || []
+      };
+    }
+    const nameNorm = normalizeText(nameText);
+    if (nameNorm && qcByName.has(nameNorm)) {
+      return {
+        count: qcByName.get(nameNorm),
+        details: qcDetailsByName.get(nameNorm) || []
+      };
+    }
+    return { count: 0, details: [] };
+  }
+
+  function renderQcColumn() {
+    if (isApplying) return;
+    isApplying = true;
+    try {
+      injectQcStyles();
+      const table = findShiftSummaryTable();
+      if (!table) return;
+
+      const headRow = table.querySelector("thead tr");
+      if (!headRow) return;
+
+      const ths = Array.from(headRow.children);
+      const caTrucIdx = ths.findIndex(
+        (th) => (th.textContent || "").replace(/\s+/g, " ").trim().toUpperCase() === "CA TRỰC"
+      );
+      const kpiThIdx = ths.findIndex(
+        (th) => (th.textContent || "").replace(/\s+/g, " ").trim().toUpperCase() === "KPI"
+      );
+
+      let qcTh = headRow.querySelector("th[data-hni-qc-col='1']");
+      const monthInfo = getCurrentMonthLabels();
+      if (!qcTh) {
+        qcTh = document.createElement("th");
+        qcTh.setAttribute("data-hni-qc-col", "1");
+        qcTh.className = "hni-qc-col-cell";
+        qcTh.textContent = "QC";
+        qcTh.title = "Số lần lỗi QC (" + monthInfo.prefix + ")";
+      }
+
+      // Chèn ngay sau cột CA TRỰC (tức ngay trước cột KPI)
+      const desiredHeaderAfter = caTrucIdx >= 0 ? ths[caTrucIdx] : null;
+      const desiredHeaderBefore = kpiThIdx >= 0 ? ths[kpiThIdx] : null;
+      if (desiredHeaderAfter && qcTh.previousElementSibling !== desiredHeaderAfter) {
+        desiredHeaderAfter.insertAdjacentElement("afterend", qcTh);
+      } else if (!desiredHeaderAfter && desiredHeaderBefore && qcTh.nextElementSibling !== desiredHeaderBefore) {
+        headRow.insertBefore(qcTh, desiredHeaderBefore);
+      } else if (!qcTh.parentElement) {
+        headRow.appendChild(qcTh);
+      }
+
+      const bodyRows = Array.from(table.querySelectorAll("tbody tr"));
+      bodyRows.forEach((tr) => {
+        const cells = Array.from(tr.children);
+        if (cells.length < 5) return;
+
+        const msText = cells[0] ? cells[0].textContent : "";
+        const nameText = cells[1] ? cells[1].textContent : "";
+        const info = getQcInfoForRow(msText, nameText);
+
+        let qcTd = tr.querySelector("td[data-hni-qc-col='1']");
+        if (!qcTd) {
+          qcTd = document.createElement("td");
+          qcTd.setAttribute("data-hni-qc-col", "1");
+          qcTd.className = "hni-qc-col-cell";
+        }
+
+        // Cột gốc của bảng Tổng hợp: [0] Mã số, [1] Nhân sự, [2] Level, [3] Ca trực, [4] KPI
+        const shiftTd = cells[3] || null;
+        const kpiTd =
+          Array.from(tr.children).find((td) => td.querySelector(".pill-kpi")) ||
+          cells[4] ||
+          null;
+
+        if (shiftTd && qcTd.previousElementSibling !== shiftTd) {
+          shiftTd.insertAdjacentElement("afterend", qcTd);
+        } else if (!shiftTd && kpiTd && qcTd.nextElementSibling !== kpiTd) {
+          tr.insertBefore(qcTd, kpiTd);
+        } else if (!qcTd.parentElement) {
+          tr.appendChild(qcTd);
+        }
+
+        const badgeClass = info.count > 0 ? "hni-qc-badge has-err" : "hni-qc-badge no-err";
+        const tooltipText = info.details.length
+          ? `${monthInfo.prefix}: ${info.count} lỗi\n- ${info.details.join("\n- ")}`
+          : `${monthInfo.prefix}: 0 lỗi`;
+        const safeTitle = tooltipText
+          .replace(/&/g, "&amp;")
+          .replace(/"/g, "&quot;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+
+        const newHtml = `<span class="${badgeClass}" title="${safeTitle}">${info.count}</span>`;
+        if (qcTd.innerHTML !== newHtml) {
+          qcTd.innerHTML = newHtml;
+        }
+      });
+    } finally {
+      isApplying = false;
+    }
+  }
+
+  function bootQc() {
+    renderQcColumn();
+    fetchQcCounts();
+    setInterval(() => {
+      const curKey = getCurrentMonthLabels().key;
+      if (qcLoadedMonth !== curKey) qcLoadedMonth = "";
+      fetchQcCounts();
+    }, 5 * 60 * 1000);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootQc);
+  } else {
+    bootQc();
+  }
+
+  window.addEventListener("hni:kpi-data", () => {
+    renderQcColumn();
+    fetchQcCounts();
+  });
+
+  const tbodyEl = document.getElementById("shiftTableBody");
+  if (tbodyEl) {
+    const obs = new MutationObserver(() => {
+      if (!isApplying) renderQcColumn();
+    });
+    obs.observe(tbodyEl, { childList: true });
+  }
+})();
