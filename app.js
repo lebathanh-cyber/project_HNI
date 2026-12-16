@@ -1384,3 +1384,296 @@
   });
   observer.observe(document.body, { childList: true, subtree: true });
 })();
+
+(function initHeaderLocationWeatherWidget() {
+  const WEATHER_REFRESH_MS = 15 * 60 * 1000;
+
+  function injectWeatherStyles() {
+    if (document.getElementById("hni-header-weather-style")) return;
+    const style = document.createElement("style");
+    style.id = "hni-header-weather-style";
+    style.textContent = `
+      .hni-header-weather-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: #f8fafc;
+        font-size: 12px;
+        line-height: 1.25;
+        white-space: nowrap;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        backdrop-filter: blur(4px);
+      }
+      .hni-header-weather-loc {
+        font-weight: 600;
+        color: #ffffff;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .hni-header-weather-sep {
+        color: rgba(248, 250, 252, 0.45);
+      }
+      .hni-header-weather-cond {
+        font-weight: 500;
+        color: #e2e8f0;
+      }
+      .hni-header-weather-btn {
+        background: transparent;
+        border: none;
+        color: #93c5fd;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        padding: 0 2px;
+        text-decoration: underline;
+      }
+      .hni-header-weather-btn:hover {
+        color: #ffffff;
+      }
+      @media (max-width: 900px) {
+        .hni-header-weather-pill {
+          font-size: 11px;
+          padding: 4px 10px;
+          gap: 6px;
+        }
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function findTopHeaderTarget() {
+    const brandTitle = Array.from(document.querySelectorAll("h1, h2, h3, div, span, a")).find(
+      (el) => (el.textContent || "").trim() === "HNI Workers" && el.offsetHeight > 0 && el.offsetHeight < 80
+    );
+    if (!brandTitle) return null;
+
+    let container = brandTitle.parentElement;
+    for (let i = 0; i < 4 && container; i++) {
+      const rect = container.getBoundingClientRect();
+      const hasRightControls = Array.from(container.querySelectorAll("button")).some((b) =>
+        /quyền quản trị|đặt lại/i.test((b.textContent || "").trim())
+      );
+      if (hasRightControls && rect.height >= 40 && rect.height <= 110) {
+        return { container, brandBlock: brandTitle.parentElement };
+      }
+      container = container.parentElement;
+    }
+
+    return brandTitle.parentElement ? { container: brandTitle.parentElement, brandBlock: brandTitle } : null;
+  }
+
+  function ensureWeatherSlot() {
+    injectWeatherStyles();
+    let pill = document.getElementById("hniHeaderWeatherPill");
+    if (pill) return pill;
+
+    const target = findTopHeaderTarget();
+    if (!target || !target.container) return null;
+
+    pill = document.createElement("div");
+    pill.id = "hniHeaderWeatherPill";
+    pill.className = "hni-header-weather-pill";
+    pill.innerHTML = `<span class="hni-header-weather-loc">Đang xác định vị trí...</span>`;
+
+    if (target.brandBlock && target.brandBlock.parentElement === target.container) {
+      target.container.style.display = target.container.style.display || "flex";
+      target.container.style.alignItems = "center";
+      target.container.style.gap = "14px";
+      target.brandBlock.insertAdjacentElement("afterend", pill);
+    } else {
+      target.container.appendChild(pill);
+    }
+
+    return pill;
+  }
+
+  function mapWeatherCodeVi(code) {
+    const c = Number(code);
+    if (c === 0) return "Trời quang, nắng";
+    if (c === 1) return "Ít mây, nắng nhẹ";
+    if (c === 2) return "Nắng xen mây";
+    if (c === 3) return "Nhiều mây";
+    if (c === 45 || c === 48) return "Sương mù";
+    if (c >= 51 && c <= 55) return "Mưa phùn";
+    if (c >= 56 && c <= 57) return "Mưa phùn lạnh";
+    if (c === 61) return "Mưa nhẹ";
+    if (c === 63) return "Mưa vừa";
+    if (c === 65) return "Mưa to";
+    if (c >= 66 && c <= 67) return "Mưa lạnh";
+    if (c >= 80 && c <= 82) return "Mưa rào";
+    if (c === 95) return "Mưa dông";
+    if (c === 96 || c === 99) return "Mưa dông kèm mưa đá";
+    return "Thời tiết ổn định";
+  }
+
+  function cleanWardName(rawWard) {
+    if (!rawWard) return "";
+    return String(rawWard).trim();
+  }
+
+  function cleanCityName(rawCity, rawState) {
+    const val = String(rawCity || rawState || "").trim();
+    if (!val) return "";
+    return val
+      .replace(/^Thành phố\s+/i, "")
+      .replace(/^Tỉnh\s+/i, "")
+      .trim();
+  }
+
+  async function reverseGeocodeWardCity(lat, lon) {
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+        lat
+      )}&lon=${encodeURIComponent(lon)}&zoom=16&addressdetails=1&accept-language=vi`;
+      const res = await fetch(url, { headers: { Accept: "application/json" } });
+      if (res.ok) {
+        const data = await res.json();
+        const addr = data && data.address ? data.address : {};
+        const ward = cleanWardName(
+          addr.suburb || addr.quarter || addr.neighbourhood || addr.ward || addr.village || addr.hamlet
+        );
+        const city = cleanCityName(addr.city || addr.town || addr.municipality || addr.state);
+        const parts = [ward, city].filter(Boolean);
+        if (parts.length > 0) return parts.join(", ");
+      }
+    } catch (e) {}
+
+    try {
+      const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
+        lat
+      )}&longitude=${encodeURIComponent(lon)}&localityLanguage=vi`;
+      const res2 = await fetch(bdcUrl);
+      if (res2.ok) {
+        const d2 = await res2.json();
+        const ward2 = cleanWardName(d2.locality || "");
+        const city2 = cleanCityName(d2.city || d2.principalSubdivision || "");
+        const parts2 = [ward2, city2].filter(Boolean);
+        if (parts2.length > 0) return parts2.join(", ");
+      }
+    } catch (e) {}
+
+    return `${lat.toFixed(2)}, ${lon.toFixed(2)}`;
+  }
+
+  async function fetchCurrentWeather(lat, lon) {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(
+      lat
+    )}&longitude=${encodeURIComponent(lon)}&current=temperature_2m,weather_code&timezone=auto`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("Không tải được thời tiết");
+    const json = await res.json();
+    const cur = json && json.current ? json.current : {};
+    const temp = cur.temperature_2m !== undefined ? Math.round(Number(cur.temperature_2m)) : null;
+    const condition = mapWeatherCodeVi(cur.weather_code);
+    return { temp, condition };
+  }
+
+  function getBrowserCoords() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error("Trình duyệt không hỗ trợ định vị"));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          resolve({
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+            source: "gps"
+          });
+        },
+        (err) => reject(err),
+        { enableHighAccuracy: false, timeout: 8000, maximumAge: 10 * 60 * 1000 }
+      );
+    });
+  }
+
+  async function getIpFallbackCoords() {
+    const res = await fetch("https://api.bigdatacloud.net/data/ip-geolocation");
+    if (!res.ok) throw new Error("Không lấy được vị trí IP");
+    const d = await res.json();
+    const loc = d && d.location ? d.location : {};
+    if (typeof loc.latitude !== "number" || typeof loc.longitude !== "number") {
+      throw new Error("Thiếu tọa độ IP");
+    }
+    const ward = cleanWardName((loc.localityInfo && loc.localityInfo.informative && loc.localityInfo.informative.slice(-1)[0] && loc.localityInfo.informative.slice(-1)[0].name) || "");
+    const city = cleanCityName(loc.city || d.countryName || "");
+    return {
+      lat: loc.latitude,
+      lon: loc.longitude,
+      fallbackLabel: [ward, city].filter(Boolean).join(", ")
+    };
+  }
+
+  function renderWeatherPill(locationText, temp, conditionText, showRetry) {
+    const pill = ensureWeatherSlot();
+    if (!pill) return;
+
+    const tempPart = temp !== null && !Number.isNaN(temp) ? `${temp}°C` : "";
+    const weatherPart = [tempPart, conditionText].filter(Boolean).join(" · ");
+    const retryHtml = showRetry
+      ? `<button type="button" class="hni-header-weather-btn" id="hniRetryGeoBtn">Bật GPS</button>`
+      : "";
+
+    pill.innerHTML = `
+      <span class="hni-header-weather-loc" title="${locationText}">${locationText}</span>
+      ${weatherPart ? `<span class="hni-header-weather-sep">|</span><span class="hni-header-weather-cond">${weatherPart}</span>` : ""}
+      ${retryHtml}
+    `;
+
+    const retryBtn = document.getElementById("hniRetryGeoBtn");
+    if (retryBtn) {
+      retryBtn.addEventListener("click", () => updateLocationAndWeather(true));
+    }
+  }
+
+  async function updateLocationAndWeather(forceGps) {
+    ensureWeatherSlot();
+
+    try {
+      const coords = await getBrowserCoords();
+      const [placeLabel, weather] = await Promise.all([
+        reverseGeocodeWardCity(coords.lat, coords.lon),
+        fetchCurrentWeather(coords.lat, coords.lon)
+      ]);
+      renderWeatherPill(placeLabel, weather.temp, weather.condition, false);
+      return;
+    } catch (geoErr) {
+      try {
+        const ipInfo = await getIpFallbackCoords();
+        const [placeLabel, weather] = await Promise.all([
+          ipInfo.fallbackLabel ? Promise.resolve(ipInfo.fallbackLabel) : reverseGeocodeWardCity(ipInfo.lat, ipInfo.lon),
+          fetchCurrentWeather(ipInfo.lat, ipInfo.lon)
+        ]);
+        renderWeatherPill(placeLabel || "Vị trí hiện tại", weather.temp, weather.condition, !forceGps);
+      } catch (ipErr) {
+        renderWeatherPill("Chưa lấy được vị trí", null, "", true);
+      }
+    }
+  }
+
+  function boot() {
+    ensureWeatherSlot();
+    updateLocationAndWeather(false);
+    setInterval(() => updateLocationAndWeather(false), WEATHER_REFRESH_MS);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+
+  const observer = new MutationObserver(() => {
+    if (!document.getElementById("hniHeaderWeatherPill")) {
+      ensureWeatherSlot();
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+})();
