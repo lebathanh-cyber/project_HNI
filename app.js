@@ -529,14 +529,25 @@
 
     const renderedCards = [];
 
-    sections.forEach(sec => {
-      const headers = sec.headers || [];
-      const nameIdx = headers.findIndex(h => /nhân\s*sự|nhan\s*su|họ\s*tên|ho\s*ten/i.test(String(h || "")));
-      const msIdx = headers.findIndex(h => /mã\s*số|ma\s*so|mã\s*nv|ma\s*nv/i.test(String(h || "")));
-      const evalColIdx = headers.findIndex(h => {
-        const u = String(h || "").trim().toUpperCase();
-        return u === "ĐÁNH GIÁ" || u === "DANH GIA" || u.includes("ĐÁNH GIÁ");
-      });
+    sections.forEach((sec, secIdx) => {
+    const extraTeamLine = secIdx === 0
+        ? '<div style="font-size:12.5px;font-weight:700;color:#1d4ed8;margin-top:4px;">Team HNI Thành</div>'
+        : "";
+
+      renderedCards.push(
+        '<div class="kpi-team-card">' +
+          '<div class="team-sub-header">' +
+            "<span>" + escapeHtml(sec.teamName || sec.sheetName || "Team") + "</span>" +
+            extraTeamLine +
+          "</div>" +
+          '<div class="table-wrap">' +
+            "<table>" +
+              "<thead><tr>" + ths + "</tr></thead>" +
+              "<tbody>" + trs + "</tbody>" +
+            "</table>" +
+          "</div>" +
+        "</div>"
+      );
 
       const rawRows = sec.rows || [];
       let matchedStaffCount = 0;
