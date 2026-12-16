@@ -1385,30 +1385,38 @@
   observer.observe(document.body, { childList: true, subtree: true });
 })();
 
-(function initHeaderLocationWeatherWidget() {
+// === THỜI TIẾT ===
+(function initHeaderLocationWeatherClockWidget() {
   const WEATHER_REFRESH_MS = 15 * 60 * 1000;
 
-  function injectWeatherStyles() {
-    if (document.getElementById("hni-header-weather-style")) return;
+  function injectHeaderBarStyles() {
+    if (document.getElementById("hni-header-weather-clock-style")) return;
     const style = document.createElement("style");
-    style.id = "hni-header-weather-style";
+    style.id = "hni-header-weather-clock-style";
     style.textContent = `
-      .hni-header-weather-pill {
+      .hni-header-info-shell {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
-        padding: 5px 12px;
+        margin-left: 16px;
+        margin-right: auto;
         border-radius: 999px;
         background: rgba(255, 255, 255, 0.08);
-        border: 1px solid rgba(255, 255, 255, 0.14);
+        border: 1px solid rgba(255, 255, 255, 0.16);
         color: #f8fafc;
+        overflow: hidden;
+        backdrop-filter: blur(4px);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+        max-width: 100%;
+      }
+      .hni-header-weather-part {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 13px;
         font-size: 12px;
         line-height: 1.25;
         white-space: nowrap;
-        max-width: 100%;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        backdrop-filter: blur(4px);
+        min-width: 0;
       }
       .hni-header-weather-loc {
         font-weight: 600;
@@ -1417,7 +1425,7 @@
         text-overflow: ellipsis;
       }
       .hni-header-weather-sep {
-        color: rgba(248, 250, 252, 0.45);
+        color: rgba(248, 250, 252, 0.4);
       }
       .hni-header-weather-cond {
         font-weight: 500;
@@ -1436,61 +1444,147 @@
       .hni-header-weather-btn:hover {
         color: #ffffff;
       }
-      @media (max-width: 900px) {
-        .hni-header-weather-pill {
+      .hni-header-shell-divider {
+        width: 1px;
+        align-self: stretch;
+        background: rgba(255, 255, 255, 0.18);
+        flex-shrink: 0;
+      }
+      .hni-header-clock-part {
+        display: inline-flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 4px 14px;
+        line-height: 1.15;
+        white-space: nowrap;
+        background: rgba(255, 255, 255, 0.03);
+        flex-shrink: 0;
+      }
+      .hni-header-clock-date {
+        font-size: 10.5px;
+        font-weight: 500;
+        color: #cbd5e1;
+        letter-spacing: 0.2px;
+      }
+      .hni-header-clock-time {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: #ffffff;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0.5px;
+        margin-top: 1px;
+      }
+      @media (max-width: 960px) {
+        .hni-header-info-shell {
+          margin-left: 8px;
+        }
+        .hni-header-weather-part {
           font-size: 11px;
-          padding: 4px 10px;
-          gap: 6px;
+          padding: 5px 10px;
+          gap: 5px;
+        }
+        .hni-header-clock-part {
+          padding: 3px 10px;
+        }
+        .hni-header-clock-date {
+          font-size: 10px;
+        }
+        .hni-header-clock-time {
+          font-size: 11.5px;
         }
       }
     `;
     document.head.appendChild(style);
   }
 
-  function findTopHeaderTarget() {
+  function findTopHeaderParts() {
     const brandTitle = Array.from(document.querySelectorAll("h1, h2, h3, div, span, a")).find(
       (el) => (el.textContent || "").trim() === "HNI Workers" && el.offsetHeight > 0 && el.offsetHeight < 80
     );
     if (!brandTitle) return null;
 
-    let container = brandTitle.parentElement;
-    for (let i = 0; i < 4 && container; i++) {
-      const rect = container.getBoundingClientRect();
-      const hasRightControls = Array.from(container.querySelectorAll("button")).some((b) =>
+    let topBar = brandTitle.parentElement;
+    for (let i = 0; i < 5 && topBar; i++) {
+      const hasRightControls = Array.from(topBar.querySelectorAll("button")).some((b) =>
         /quyền quản trị|đặt lại/i.test((b.textContent || "").trim())
       );
-      if (hasRightControls && rect.height >= 40 && rect.height <= 110) {
-        return { container, brandBlock: brandTitle.parentElement };
+      if (hasRightControls) {
+        const children = Array.from(topBar.children);
+        const leftChild = children.find((c) => c.contains(brandTitle));
+        const rightChild = children.find((c) =>
+          Array.from(c.querySelectorAll("button")).some((b) =>
+            /quyền quản trị|đặt lại/i.test((b.textContent || "").trim())
+          )
+        );
+        if (leftChild && rightChild && leftChild !== rightChild) {
+          return { topBar, leftChild, rightChild };
+        }
       }
-      container = container.parentElement;
+      topBar = topBar.parentElement;
     }
-
-    return brandTitle.parentElement ? { container: brandTitle.parentElement, brandBlock: brandTitle } : null;
+    return null;
   }
 
-  function ensureWeatherSlot() {
-    injectWeatherStyles();
-    let pill = document.getElementById("hniHeaderWeatherPill");
-    if (pill) return pill;
+  function ensureInfoShell() {
+    injectHeaderBarStyles();
 
-    const target = findTopHeaderTarget();
-    if (!target || !target.container) return null;
+    // Xóa pill cũ nếu còn sót
+    const oldPill = document.getElementById("hniHeaderWeatherPill");
+    if (oldPill) oldPill.remove();
 
-    pill = document.createElement("div");
-    pill.id = "hniHeaderWeatherPill";
-    pill.className = "hni-header-weather-pill";
-    pill.innerHTML = `<span class="hni-header-weather-loc">Đang xác định vị trí...</span>`;
+    let shell = document.getElementById("hniHeaderInfoShell");
+    const parts = findTopHeaderParts();
+    if (!parts) return shell;
 
-    if (target.brandBlock && target.brandBlock.parentElement === target.container) {
-      target.container.style.display = target.container.style.display || "flex";
-      target.container.style.alignItems = "center";
-      target.container.style.gap = "14px";
-      target.brandBlock.insertAdjacentElement("afterend", pill);
-    } else {
-      target.container.appendChild(pill);
+    const { topBar, leftChild, rightChild } = parts;
+    topBar.style.display = "flex";
+    topBar.style.alignItems = "center";
+    topBar.style.justifyContent = "flex-start";
+    rightChild.style.marginLeft = "auto";
+
+    if (!shell) {
+      shell = document.createElement("div");
+      shell.id = "hniHeaderInfoShell";
+      shell.className = "hni-header-info-shell";
+      shell.innerHTML = `
+        <div class="hni-header-weather-part" id="hniHeaderWeatherPart">
+          <span class="hni-header-weather-loc">Đang xác định vị trí...</span>
+        </div>
+        <span class="hni-header-shell-divider" aria-hidden="true"></span>
+        <div class="hni-header-clock-part" id="hniHeaderClockPart">
+          <span class="hni-header-clock-date" id="hniClockDate">--/--/----</span>
+          <span class="hni-header-clock-time" id="hniClockTime">--:--:--</span>
+        </div>
+      `;
     }
 
-    return pill;
+    if (shell.parentElement !== topBar || shell.previousElementSibling !== leftChild) {
+      leftChild.insertAdjacentElement("afterend", shell);
+    }
+
+    return shell;
+  }
+
+  function updateDigitalClock() {
+    ensureInfoShell();
+    const dateEl = document.getElementById("hniClockDate");
+    const timeEl = document.getElementById("hniClockTime");
+    if (!dateEl || !timeEl) return;
+
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+
+    const day = pad(now.getDate());
+    const month = pad(now.getMonth() + 1);
+    const year = now.getFullYear();
+
+    const hours = pad(now.getHours());
+    const minutes = pad(now.getMinutes());
+    const seconds = pad(now.getSeconds());
+
+    dateEl.textContent = `${day}/${month}/${year}`;
+    timeEl.textContent = `${hours}:${minutes}:${seconds}`;
   }
 
   function mapWeatherCodeVi(code) {
@@ -1584,8 +1678,7 @@
         (pos) => {
           resolve({
             lat: pos.coords.latitude,
-            lon: pos.coords.longitude,
-            source: "gps"
+            lon: pos.coords.longitude
           });
         },
         (err) => reject(err),
@@ -1602,7 +1695,13 @@
     if (typeof loc.latitude !== "number" || typeof loc.longitude !== "number") {
       throw new Error("Thiếu tọa độ IP");
     }
-    const ward = cleanWardName((loc.localityInfo && loc.localityInfo.informative && loc.localityInfo.informative.slice(-1)[0] && loc.localityInfo.informative.slice(-1)[0].name) || "");
+    const ward = cleanWardName(
+      (loc.localityInfo &&
+        loc.localityInfo.informative &&
+        loc.localityInfo.informative.slice(-1)[0] &&
+        loc.localityInfo.informative.slice(-1)[0].name) ||
+        ""
+    );
     const city = cleanCityName(loc.city || d.countryName || "");
     return {
       lat: loc.latitude,
@@ -1611,19 +1710,20 @@
     };
   }
 
-  function renderWeatherPill(locationText, temp, conditionText, showRetry) {
-    const pill = ensureWeatherSlot();
-    if (!pill) return;
+  function renderWeatherPart(locationText, temp, conditionText, showRetry) {
+    ensureInfoShell();
+    const weatherPartEl = document.getElementById("hniHeaderWeatherPart");
+    if (!weatherPartEl) return;
 
     const tempPart = temp !== null && !Number.isNaN(temp) ? `${temp}°C` : "";
-    const weatherPart = [tempPart, conditionText].filter(Boolean).join(" · ");
+    const weatherInfo = [tempPart, conditionText].filter(Boolean).join(" · ");
     const retryHtml = showRetry
       ? `<button type="button" class="hni-header-weather-btn" id="hniRetryGeoBtn">Bật GPS</button>`
       : "";
 
-    pill.innerHTML = `
+    weatherPartEl.innerHTML = `
       <span class="hni-header-weather-loc" title="${locationText}">${locationText}</span>
-      ${weatherPart ? `<span class="hni-header-weather-sep">|</span><span class="hni-header-weather-cond">${weatherPart}</span>` : ""}
+      ${weatherInfo ? `<span class="hni-header-weather-sep">|</span><span class="hni-header-weather-cond">${weatherInfo}</span>` : ""}
       ${retryHtml}
     `;
 
@@ -1634,7 +1734,7 @@
   }
 
   async function updateLocationAndWeather(forceGps) {
-    ensureWeatherSlot();
+    ensureInfoShell();
 
     try {
       const coords = await getBrowserCoords();
@@ -1642,7 +1742,7 @@
         reverseGeocodeWardCity(coords.lat, coords.lon),
         fetchCurrentWeather(coords.lat, coords.lon)
       ]);
-      renderWeatherPill(placeLabel, weather.temp, weather.condition, false);
+      renderWeatherPart(placeLabel, weather.temp, weather.condition, false);
       return;
     } catch (geoErr) {
       try {
@@ -1651,15 +1751,18 @@
           ipInfo.fallbackLabel ? Promise.resolve(ipInfo.fallbackLabel) : reverseGeocodeWardCity(ipInfo.lat, ipInfo.lon),
           fetchCurrentWeather(ipInfo.lat, ipInfo.lon)
         ]);
-        renderWeatherPill(placeLabel || "Vị trí hiện tại", weather.temp, weather.condition, !forceGps);
+        renderWeatherPart(placeLabel || "Vị trí hiện tại", weather.temp, weather.condition, !forceGps);
       } catch (ipErr) {
-        renderWeatherPill("Chưa lấy được vị trí", null, "", true);
+        renderWeatherPart("Chưa lấy được vị trí", null, "", true);
       }
     }
   }
 
   function boot() {
-    ensureWeatherSlot();
+    ensureInfoShell();
+    updateDigitalClock();
+    setInterval(updateDigitalClock, 1000);
+
     updateLocationAndWeather(false);
     setInterval(() => updateLocationAndWeather(false), WEATHER_REFRESH_MS);
   }
@@ -1671,9 +1774,7 @@
   }
 
   const observer = new MutationObserver(() => {
-    if (!document.getElementById("hniHeaderWeatherPill")) {
-      ensureWeatherSlot();
-    }
+    ensureInfoShell();
   });
   observer.observe(document.body, { childList: true, subtree: true });
 })();
