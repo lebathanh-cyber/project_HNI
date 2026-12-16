@@ -1984,6 +1984,8 @@
     { name: "Team HNI Thành", pct: 46.09 }
   ];
 
+  const TABLE_STRUCT_TAGS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR", "TH", "TD", "COLGROUP", "COL"]);
+
   let isScrollingProgrammatically = false;
   let lastRenderSignature = "";
 
@@ -2229,6 +2231,40 @@
     );
   }
 
+  function findSafeBlockAfterBanner(firstTable) {
+    if (!firstTable) return null;
+    const tableRect = firstTable.getBoundingClientRect();
+
+    const bannerLeaf = Array.from(document.querySelectorAll("div, span, p, h1, h2, h3, h4, strong, b, td, th")).find(
+      (el) => {
+        if (el.id === WRAPPER_ID || el.id === BAR_ID || el.id === SUB_TEAM_ROW_ID) return false;
+        if (el.closest(`#${WRAPPER_ID}`) || el.closest(`#${BAR_ID}`)) return false;
+        if (el.contains(firstTable) || el.children.length > 0) return false;
+        const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+        if (!/^TT\s*DVKH(\s*T\d{1,2})?$/i.test(txt) || txt.length > 25) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.bottom <= tableRect.top + 16 && tableRect.top - r.bottom <= 140;
+      }
+    );
+
+    if (!bannerLeaf) return null;
+
+    let curr = bannerLeaf;
+    while (curr && curr !== document.body && curr !== document.documentElement) {
+      const parent = curr.parentElement;
+      if (
+        parent &&
+        !TABLE_STRUCT_TAGS.has(curr.tagName) &&
+        !TABLE_STRUCT_TAGS.has(parent.tagName) &&
+        !curr.contains(firstTable)
+      ) {
+        return curr;
+      }
+      curr = parent;
+    }
+    return null;
+  }
+
   function syncRowBelowTtDvkh(items) {
     const firstTable = findFirstKpiTable();
     if (!firstTable || !firstTable.parentElement) return null;
@@ -2245,37 +2281,23 @@
       subRow.textContent = teamTitleText;
     }
 
-    // Tìm phần tử lá chứa "TT DVKH T12" nằm ngay trên bảng đầu tiên
-    const tableRect = firstTable.getBoundingClientRect();
-    const bannerLeaf = Array.from(document.querySelectorAll("div, span, p, h1, h2, h3, h4, strong, b, td, th")).find(
-      (el) => {
-        if (el.id === WRAPPER_ID || el.id === BAR_ID || el.id === SUB_TEAM_ROW_ID) return false;
-        if (el.closest(`#${WRAPPER_ID}`) || el.closest(`#${BAR_ID}`)) return false;
-        if (el.contains(firstTable) || el.children.length > 0) return false;
-        const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
-        if (!/^TT\s*DVKH(\s*T\d{1,2})?$/i.test(txt) || txt.length > 25) return false;
-        const r = el.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && r.bottom <= tableRect.top + 12 && tableRect.top - r.bottom <= 120;
+    const bannerBlock = findSafeBlockAfterBanner(firstTable);
+    if (bannerBlock && bannerBlock.parentElement) {
+      if (subRow.parentElement !== bannerBlock.parentElement || subRow.previousElementSibling !== bannerBlock) {
+        bannerBlock.insertAdjacentElement("afterend", subRow);
       }
-    );
-
-    if (bannerLeaf && bannerLeaf.parentElement) {
-      // Chèn ngay sau phần tử bao trực tiếp của bannerLeaf (nếu cùng cấp với bảng) hoặc ngay trước bảng
-      const bannerBox =
-        bannerLeaf.parentElement.parentElement === firstTable.parentElement
-          ? bannerLeaf.parentElement
-          : bannerLeaf;
-
-      if (bannerBox.parentElement === firstTable.parentElement) {
-        if (subRow.parentElement !== firstTable.parentElement || subRow.previousElementSibling !== bannerBox) {
-          bannerBox.insertAdjacentElement("afterend", subRow);
-        }
-        return subRow;
-      }
+      return subRow;
     }
 
-    if (subRow.parentElement !== firstTable.parentElement || subRow.nextElementSibling !== firstTable) {
-      firstTable.parentElement.insertBefore(subRow, firstTable);
+    // Leo lên phần tử khối an toàn trước firstTable để chèn ngay phía trên bảng
+    let tableAnchor = firstTable;
+    while (tableAnchor.parentElement && TABLE_STRUCT_TAGS.has(tableAnchor.parentElement.tagName)) {
+      tableAnchor = tableAnchor.parentElement;
+    }
+    if (tableAnchor.parentElement) {
+      if (subRow.parentElement !== tableAnchor.parentElement || subRow.nextElementSibling !== tableAnchor) {
+        tableAnchor.parentElement.insertBefore(subRow, tableAnchor);
+      }
     }
 
     return subRow;
