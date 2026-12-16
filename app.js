@@ -2549,10 +2549,9 @@
   });
 })();
 
-// === MỤC Q&A: NHÂN VIÊN HỎI, TRẢ LỜI THEO TÀI LIỆU ===
+// === MỤC Q&A: NHÂN VIÊN HỎI, TRẢ LỜI THEO TRANG CHỦ KIOTVIET ===
 (function initQaTool() {
-  const QA_TITLE = "Q&A"; // đổi tên mục tại đây
-  // Cùng địa chỉ Apps Script ở đầu file (đổi thì sửa cả hai chỗ)
+  const QA_TITLE = "Q&A";
   const API_URL = "https://script.google.com/macros/s/AKfycby0PTjG5Dureb1komzO6FmZljOQ2krq6t9kypiA54scJ5SEvly6XV-lkSncZ-Q5wHdVlA/exec";
 
   const dashboardBtn = document.getElementById("tabDashboardBtn");
@@ -2575,8 +2574,9 @@
     #qaLibrary{width:100%;box-sizing:border-box;border-top:1px solid #e2e8f0;margin-top:12px;padding-top:12px;font-size:12.5px}
     #qaLibrary h3{margin:0 0 8px;font-size:13.5px}
     #qaLibrary input{display:block;max-width:100%;margin-bottom:8px}
-    #qaFileList{max-height:220px;overflow:auto}
+    #qaFileList{max-height:220px;overflow:auto;margin-top:8px}
     .qa-file{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #f1f5f9;overflow-wrap:anywhere}
+    .qa-actions-row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
   `;
   document.head.appendChild(style);
 
@@ -2592,7 +2592,7 @@
     <div class="qa-box">
       <h2>Đặt câu hỏi</h2>
       <input id="qaCode" type="password" placeholder="Mã nội bộ" autocomplete="off">
-      <textarea id="qaQuestion" maxlength="1000" placeholder="Ví dụ: API Retail KiotViet đã hỗ trợ tạo hàng hóa chưa?"></textarea>
+      <textarea id="qaQuestion" maxlength="1000" placeholder="Ví dụ: KiotViet có giải pháp kế toán, hóa đơn điện tử hay bán hàng online nào?"></textarea>
       <button type="button" id="qaAskBtn">Hỏi</button>
     </div>
     <div class="qa-box">
@@ -2601,13 +2601,15 @@
     </div>`;
   splitView.insertAdjacentElement("afterend", panel);
 
-  // Kho tài liệu nằm trong cửa sổ "Quyền Quản Trị", chỉ hiện sau khi nhập đúng mật khẩu
   const library = document.createElement("div");
   library.id = "qaLibrary";
   library.innerHTML = `
-    <h3>Kho tài liệu Q&amp;A</h3>
+    <h3>Nguồn dữ liệu Q&amp;A (Trang chủ KiotViet)</h3>
     <input id="qaFile" type="file" multiple accept=".pdf,.txt,.md,.csv,.json,.yaml,.yml">
-    <button type="button" id="qaUploadBtn">Tải lên kho</button>
+    <div class="qa-actions-row">
+      <button type="button" id="qaUploadBtn">Tải lên kho</button>
+      <button type="button" id="qaSyncHomeBtn">Quét trang chủ KiotViet</button>
+    </div>
     <div id="qaStatus"></div>
     <div id="qaFileList"></div>`;
   const adminStep = document.getElementById("adminTabsStep");
@@ -2616,6 +2618,7 @@
     adminStep.style.maxHeight = "65vh";
     adminStep.style.overflowY = "auto";
   }
+
   const $ = (id) => panel.querySelector("#" + id) || library.querySelector("#" + id);
   let adminPass = "";
   try { $("qaCode").value = localStorage.getItem("hni_qa_code") || ""; } catch (e) {}
@@ -2633,7 +2636,6 @@
     document.getElementById(id)?.addEventListener("click", () => showQa(false))
   );
 
-  // Gửi bằng POST kiểu text/plain để Apps Script nhận được file lớn
   async function post(payload) {
     const res = await fetch(API_URL, {
       method: "POST",
@@ -2641,7 +2643,11 @@
       body: JSON.stringify(payload)
     });
     let data;
-    try { data = await res.json(); } catch (e) { throw new Error("Apps Script chưa được cài phần Q&A hoặc chưa deploy bản mới."); }
+    try {
+      data = await res.json();
+    } catch (e) {
+      throw new Error("Apps Script chưa được cài phần Q&A hoặc chưa deploy bản mới.");
+    }
     if (data.error) throw new Error(data.error);
     return data;
   }
@@ -2665,7 +2671,7 @@
       $("qaAnswer").textContent = "Bạn chưa nhập mã nội bộ.";
       return $("qaCode").focus();
     }
-    run($("qaAskBtn"), $("qaAnswer"), "Đang tìm trong tài liệu...", async () => {
+    run($("qaAskBtn"), $("qaAnswer"), "Đang tìm trên trang chủ KiotViet...", async () => {
       const code = $("qaCode").value.trim();
       const data = await post({ action: "qaAsk", code, question });
       try { localStorage.setItem("hni_qa_code", code); } catch (e) {}
@@ -2676,11 +2682,11 @@
   function renderFiles(files) {
     const list = $("qaFileList");
     list.textContent = "";
-    files.forEach((f) => {
+    (files || []).forEach((f) => {
       const row = document.createElement("div");
       row.className = "qa-file";
       const name = document.createElement("span");
-      name.textContent = f.name + " (" + Math.ceil(f.size / 1024) + " KB)";
+      name.textContent = f.name + " (" + Math.ceil((f.size || 0) / 1024) + " KB)";
       const del = document.createElement("button");
       del.type = "button";
       del.textContent = "Xóa";
@@ -2698,14 +2704,22 @@
     run(button, $("qaStatus"), "Đang xử lý...", async () => {
       const data = await post({ ...payload, passcode: adminPass });
       renderFiles(data.files);
-      return "Đang có " + data.files.length + " tài liệu trong kho.";
+      if (data.fetchedAt) {
+        return "Đã quét " + (data.pageCount || 1) + " trang (" + data.count + " đoạn, cập nhật " + data.fetchedAt + ").";
+      }
+      return "Đã đồng bộ kho Q&A.";
     });
   }
 
+  $("qaSyncHomeBtn").addEventListener("click", () => {
+    admin($("qaSyncHomeBtn"), { action: "qaSyncHome", forceRefresh: true });
+  });
+
   window.addEventListener("hni:admin-ok", (e) => {
     adminPass = e.detail;
-    admin($("qaUploadBtn"), { action: "qaList" });
+    admin($("qaSyncHomeBtn"), { action: "qaSyncHome", forceRefresh: false });
   });
+
   window.addEventListener("hni:admin-reset", () => {
     adminPass = "";
     $("qaFile").value = "";
@@ -2733,7 +2747,7 @@
         renderFiles(data.files);
       }
       $("qaFile").value = "";
-      return "Đã lưu. Kho đang có " + data.files.length + " tài liệu.";
+      return "Đã lưu tài liệu.";
     });
   });
 })();
