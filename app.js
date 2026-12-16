@@ -535,8 +535,17 @@
         : "";
 
       renderedCards.push(
+        const extraTeamLine = secIdx === 0
+        ? '<div style="font-size:12.5px;font-weight:700;color:#1d4ed8;margin-top:4px;width:100%;">Team HNI Thành</div>'
+        : "";
+
+      const subHeaderStyle = secIdx === 0
+        ? ' style="flex-direction:column;align-items:flex-start;"'
+        : "";
+
+      renderedCards.push(
         '<div class="kpi-team-card">' +
-          '<div class="team-sub-header">' +
+          '<div class="team-sub-header"' + subHeaderStyle + '>' +
             "<span>" + escapeHtml(sec.teamName || sec.sheetName || "Team") + "</span>" +
             extraTeamLine +
           "</div>" +
@@ -590,9 +599,19 @@
       }).join("");
 
       renderedCards.push(
+       const extraTeamLine = secIdx === 0
+        ? '<div style="font-size:12.5px;font-weight:700;color:#1d4ed8;margin-top:4px;width:100%;">Team HNI Thành</div>'
+        : "";
+
+      const subHeaderStyle = secIdx === 0
+        ? ' style="flex-direction:column;align-items:flex-start;"'
+        : "";
+
+      renderedCards.push(
         '<div class="kpi-team-card">' +
-          '<div class="team-sub-header">' +
+          '<div class="team-sub-header"' + subHeaderStyle + '>' +
             "<span>" + escapeHtml(sec.teamName || sec.sheetName || "Team") + "</span>" +
+            extraTeamLine +
           "</div>" +
           '<div class="table-wrap">' +
             "<table>" +
@@ -602,7 +621,6 @@
           "</div>" +
         "</div>"
       );
-    });
 
     if (!renderedCards.length) {
       kpiContainer.innerHTML = '<div style="text-align:center;color:#64748b;padding:18px;">Không tìm thấy nhân sự phù hợp.</div>';
