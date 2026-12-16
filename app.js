@@ -610,6 +610,7 @@
     }
 
     latestDashboardData = data;
+    window.hniKpiSections = Array.isArray(data.kpiSections) ? data.kpiSections : [];
 
     document.getElementById("metaSubtitle").textContent =
       "Lịch trực ngày " + (data.dateLabel || "") +
@@ -1975,16 +1976,6 @@
   const WRAPPER_ID = "hniKpiStackWrapper";
   const SUB_TEAM_ROW_ID = "hniSubTeamNameRow";
 
-  const FALLBACK_TEAMS = [
-    { name: "Team DNG1 Đại", pct: 60.1 },
-    { name: "Team DNG3 Ngọc", pct: 56.9 },
-    { name: "Team CTO Nhựt", pct: 56.64 },
-    { name: "Team DNG2 Nhiệm", pct: 55.36 },
-    { name: "Team SGN2 Yến", pct: 53.0 },
-    { name: "Team SGN1 Thảo", pct: 52.77 },
-    { name: "Team KAT Linh", pct: 53.03 },
-    { name: "Team HNI Thành", pct: 46.09 }
-  ];
 
   const TABLE_STRUCT_TAGS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR", "TH", "TD", "COLGROUP", "COL"]);
 
@@ -2323,89 +2314,22 @@
   }
 
   function collectTeamKpiItems() {
-    const itemsMap = new Map();
+    const clean = (v) => String(v || "").normalize("NFC").replace(/\s+/g, " ").trim().toUpperCase();
 
-    const tables = Array.from(document.querySelectorAll("table"));
-    for (const tbl of tables) {
-      const headers = Array.from(tbl.querySelectorAll("thead th, tr:first-child th, tr:first-child td")).map((h) =>
-        (h.textContent || "").trim().toUpperCase()
-      );
-      const hasTeamCol = headers.some((h) => h.includes("TEAM"));
-      const pctColIndex = headers.findIndex(
-        (h) => h.includes("TỶ LỆ ĐẠT") || h.includes("TY LE DAT") || h.includes("TỔNG KPI") || h.includes("KPI") || h.includes("%")
-      );
+    return (window.hniKpiSections || [])
+      .map((sec) => {
+        let name = String(sec.teamName || sec.sheetName || "Team").trim();
+        if (/^TT\s*DVKH(\s*T\d{1,2})?$/i.test(name)) name = "Team HNI Thành";
 
-      if (hasTeamCol && pctColIndex >= 0) {
-        const rows = Array.from(tbl.querySelectorAll("tbody tr")).length
-          ? Array.from(tbl.querySelectorAll("tbody tr"))
-          : Array.from(tbl.querySelectorAll("tr")).slice(1);
+        const kpiIdx = (sec.headers || []).findIndex((h) => clean(h) === clean("Tổng KPI"));
+        const summaryRow = (sec.rows || []).find((row) =>
+          (row || []).some((c) => /^TỶ LỆ\s*%$/.test(clean(c)))
+        );
+        const pct = kpiIdx >= 0 && summaryRow ? parsePercentValue(summaryRow[kpiIdx]) : null;
 
-        rows.forEach((tr) => {
-          const cells = Array.from(tr.children);
-          if (cells.length <= pctColIndex) return;
-          const teamName = (cells[0].textContent || "").trim();
-          const pctNum = parsePercentValue(cells[pctColIndex].textContent);
-          if (/^team\s+/i.test(teamName) && pctNum !== null) {
-            itemsMap.set(teamName.toLowerCase(), {
-              name: teamName,
-              pct: pctNum
-            });
-          }
-        });
-      }
-    }
-
-    const teamHeadingEls = Array.from(document.querySelectorAll("h1, h2, h3, h4, strong, div, span, p")).filter(
-      (el) => {
-        if (el.closest("#" + BAR_ID) || el.closest("#" + WRAPPER_ID) || el.id === SUB_TEAM_ROW_ID) return false;
-        const txt = (el.textContent || "").trim();
-        return /^team\s+/i.test(txt) && txt.length <= 40 && el.children.length === 0;
-      }
-    );
-
-    teamHeadingEls.forEach((heading) => {
-      const name = (heading.textContent || "").trim();
-      const key = name.toLowerCase();
-      if (itemsMap.has(key)) return;
-
-      let container = heading.parentElement;
-      let targetTable = null;
-      for (let i = 0; i < 4 && container; i++) {
-        targetTable = container.querySelector("table");
-        if (targetTable) break;
-        container = container.parentElement;
-      }
-      if (!targetTable) return;
-
-      const ths = Array.from(targetTable.querySelectorAll("th")).map((t) => (t.textContent || "").trim().toUpperCase());
-      const kpiIdx = ths.findIndex((t) => t.includes("TỔNG KPI") || t.includes("TONG KPI") || t === "KPI");
-      if (kpiIdx < 0) return;
-
-      const vals = [];
-      targetTable.querySelectorAll("tbody tr").forEach((r) => {
-        if (/tỷ lệ\s*%/i.test((r.textContent || "").trim())) return;
-        const c = r.children[kpiIdx];
-        if (!c) return;
-        const v = parsePercentValue(c.textContent);
-        if (v !== null) vals.push(v);
-      });
-
-      if (vals.length > 0) {
-        const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-        itemsMap.set(key, { name, pct: avg });
-      }
-    });
-
-    if (itemsMap.size < 4) {
-      FALLBACK_TEAMS.forEach((fb) => {
-        const key = fb.name.toLowerCase();
-        if (!itemsMap.has(key)) {
-          itemsMap.set(key, { ...fb });
-        }
-      });
-    }
-
-    return Array.from(itemsMap.values()).sort((a, b) => b.pct - a.pct);
+        return { name, pct };
+      })
+      .sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
   }
 
   function findTeamTargetElement(teamName) {
@@ -2496,7 +2420,7 @@
       if (!headerRow || !headerRow.parentElement) return;
 
       const items = collectTeamKpiItems();
-      const signature = items.map((x) => x.name + ":" + x.pct.toFixed(2)).join("|");
+      const signature = items.map((x) => x.name + ":" + formatPercentText(x.pct)).join("|");
       let bar = document.getElementById(BAR_ID);
 
       if (!bar) {
