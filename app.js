@@ -1227,78 +1227,53 @@
   let currentKpiUrl = DEFAULT_KPI_URL;
 
   function injectStyles() {
-    if (document.getElementById("hni-sheet-link-group-style")) return;
+    if (document.getElementById("hni-single-sheet-btn-style")) return;
     const style = document.createElement("style");
-    style.id = "hni-sheet-link-group-style";
+    style.id = "hni-single-sheet-btn-style";
     style.textContent = `
-      .hni-sheet-link-group {
-        display: inline-flex;
-        align-items: center;
-        border: 1px solid #cbd5e1;
-        border-radius: 10px;
-        background: #f8fafc;
-        padding: 2px;
-        gap: 2px;
-        margin-left: 10px;
-        vertical-align: middle;
-        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
-      }
-      .hni-sheet-link-btn {
+      .hni-solo-sheet-btn {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        padding: 4px 10px;
+        padding: 4px 11px;
         font-size: 12px;
         font-weight: 600;
         line-height: 1.25;
         color: #1e293b;
+        background: #f8fafc;
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
         text-decoration: none;
-        border-radius: 7px;
         white-space: nowrap;
-        transition: background-color 0.15s ease, color 0.15s ease;
+        vertical-align: middle;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+        transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
       }
-      .hni-sheet-link-btn:hover {
+      .hni-solo-sheet-btn:hover {
         background: #2563eb;
+        border-color: #2563eb;
         color: #ffffff;
       }
-      .hni-sheet-link-divider {
-        width: 1px;
-        height: 14px;
-        background: #cbd5e1;
-        flex-shrink: 0;
+      .hni-solo-btn--summary {
+        margin-left: 10px;
+      }
+      .hni-solo-btn--kpi {
+        margin-right: 8px;
       }
     `;
     document.head.appendChild(style);
   }
 
-  function createButtonGroupElement(slotId) {
-    const wrap = document.createElement("div");
-    wrap.className = "hni-sheet-link-group";
-    wrap.setAttribute("data-sheet-nav", slotId);
-
-    const btnSchedule = document.createElement("a");
-    btnSchedule.className = "hni-sheet-link-btn";
-    btnSchedule.setAttribute("data-role", "schedule-link");
-    btnSchedule.href = currentScheduleUrl;
-    btnSchedule.target = "_blank";
-    btnSchedule.rel = "noopener noreferrer";
-    btnSchedule.textContent = "Lịch làm";
-
-    const divider = document.createElement("span");
-    divider.className = "hni-sheet-link-divider";
-
-    const btnKpi = document.createElement("a");
-    btnKpi.className = "hni-sheet-link-btn";
-    btnKpi.setAttribute("data-role", "kpi-link");
-    btnKpi.href = currentKpiUrl;
-    btnKpi.target = "_blank";
-    btnKpi.rel = "noopener noreferrer";
-    btnKpi.textContent = "Bảng KPI";
-
-    wrap.appendChild(btnSchedule);
-    wrap.appendChild(divider);
-    wrap.appendChild(btnKpi);
-    return wrap;
+  function createSingleButton({ role, slotId, text, href, extraClass }) {
+    const btn = document.createElement("a");
+    btn.className = "hni-solo-sheet-btn " + (extraClass || "");
+    btn.setAttribute("data-sheet-nav", slotId);
+    btn.setAttribute("data-role", role);
+    btn.href = href;
+    btn.target = "_blank";
+    btn.rel = "noopener noreferrer";
+    btn.textContent = text;
+    return btn;
   }
 
   function findHeadingElementByText(exactText) {
@@ -1313,25 +1288,61 @@
     return null;
   }
 
+  function findKpiFilterGroup(kpiTitleEl) {
+    let curr = kpiTitleEl ? kpiTitleEl.parentElement : null;
+    for (let i = 0; i < 4 && curr; i++) {
+      const buttons = Array.from(curr.querySelectorAll("button"));
+      const filterBtn = buttons.find((b) => {
+        const t = (b.textContent || "").trim();
+        return t === "Tất cả" || t === "Đạt" || t === "KĐ";
+      });
+      if (filterBtn && filterBtn.parentElement) {
+        return filterBtn.parentElement;
+      }
+      curr = curr.parentElement;
+    }
+    return null;
+  }
+
+  function cleanupLegacyGroups() {
+    document.querySelectorAll(".hni-sheet-link-group").forEach((el) => el.remove());
+  }
+
   function mountButtons() {
     injectStyles();
+    cleanupLegacyGroups();
 
-    if (!document.querySelector('[data-sheet-nav="summary"]')) {
+    // Vùng 1: Chỉ nút "Lịch làm" bo khung riêng, đặt ngay cạnh chữ "Tổng hợp"
+    if (!document.querySelector('[data-sheet-nav="summary-schedule"]')) {
       const summaryTitle = findHeadingElementByText("Tổng hợp");
-      if (summaryTitle && summaryTitle.parentElement) {
-        summaryTitle.insertAdjacentElement("afterend", createButtonGroupElement("summary"));
+      if (summaryTitle) {
+        const btnSchedule = createSingleButton({
+          role: "schedule-link",
+          slotId: "summary-schedule",
+          text: "Lịch làm",
+          href: currentScheduleUrl,
+          extraClass: "hni-solo-btn--summary"
+        });
+        summaryTitle.insertAdjacentElement("afterend", btnSchedule);
       }
     }
 
-    if (!document.querySelector('[data-sheet-nav="kpi"]')) {
+    // Vùng 2: Chỉ nút "Bảng KPI" bo khung riêng, tách khỏi ô tìm kiếm và đặt cạnh nhóm lọc Tất cả / Đạt / KĐ
+    if (!document.querySelector('[data-sheet-nav="kpi-sheet"]')) {
       const kpiTitle = findHeadingElementByText("KPI TT DVKH");
-      if (kpiTitle && kpiTitle.parentElement) {
-        const searchInput = kpiTitle.parentElement.querySelector("input");
-        if (searchInput) {
-          searchInput.insertAdjacentElement("afterend", createButtonGroupElement("kpi"));
-        } else {
-          kpiTitle.insertAdjacentElement("afterend", createButtonGroupElement("kpi"));
-        }
+      const filterGroup = findKpiFilterGroup(kpiTitle);
+      const btnKpi = createSingleButton({
+        role: "kpi-link",
+        slotId: "kpi-sheet",
+        text: "Bảng KPI",
+        href: currentKpiUrl,
+        extraClass: "hni-solo-btn--kpi"
+      });
+
+      if (filterGroup) {
+        filterGroup.insertAdjacentElement("beforebegin", btnKpi);
+      } else if (kpiTitle && kpiTitle.parentElement) {
+        kpiTitle.parentElement.appendChild(btnKpi);
       }
     }
 
@@ -1363,8 +1374,8 @@
 
   const observer = new MutationObserver(() => {
     if (
-      !document.querySelector('[data-sheet-nav="summary"]') ||
-      !document.querySelector('[data-sheet-nav="kpi"]')
+      !document.querySelector('[data-sheet-nav="summary-schedule"]') ||
+      !document.querySelector('[data-sheet-nav="kpi-sheet"]')
     ) {
       mountButtons();
     }
