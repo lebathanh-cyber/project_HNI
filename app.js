@@ -1779,3 +1779,189 @@
   observer.observe(document.body, { childList: true, subtree: true });
 })();
 
+// === BỎ KÍNH LÚP & RESIZE CÂN ĐỐI 3 MỤC (GIỮ NGUYÊN BẢNG KPI BÊN PHẢI) ===
+(function initBalancedPanelsWithoutZoom() {
+  function injectPanelStyles() {
+    if (document.getElementById("hni-balanced-panels-style")) return;
+    const style = document.createElement("style");
+    style.id = "hni-balanced-panels-style";
+    style.textContent = `
+      [data-hni-zoom-hidden="true"] {
+        display: none !important;
+      }
+
+      /* Mục 1: 1. Biểu đồ KPI Nhân sự */
+      [data-hni-panel="kpi-chart"] {
+        box-sizing: border-box !important;
+        min-height: 325px !important;
+      }
+      [data-hni-panel="kpi-chart"] canvas,
+      [data-hni-panel="kpi-chart"] svg {
+        max-width: 100% !important;
+        width: 100% !important;
+        min-height: 250px !important;
+      }
+
+      /* Hàng chứa Mục 2 & Mục 3 bên trong cột trái */
+      .hni-left-subrow {
+        display: grid !important;
+        grid-template-columns: minmax(340px, 1.02fr) minmax(320px, 1fr) !important;
+        gap: 12px !important;
+        align-items: stretch !important;
+        width: 100% !important;
+      }
+
+      @media (max-width: 1280px) {
+        .hni-left-subrow {
+          grid-template-columns: 1fr !important;
+        }
+      }
+
+      /* Mục 2: 2. So sánh Team 3 miền */
+      [data-hni-panel="region-table"] {
+        box-sizing: border-box !important;
+        min-height: 330px !important;
+        min-width: 0 !important;
+      }
+      [data-hni-panel="region-table"] table {
+        width: 100% !important;
+        table-layout: auto !important;
+        border-collapse: collapse !important;
+      }
+      [data-hni-panel="region-table"] th,
+      [data-hni-panel="region-table"] td {
+        padding: 5px 7px !important;
+        font-size: 11.5px !important;
+        white-space: nowrap !important;
+      }
+
+      /* Mục 3: 3. Biểu đồ So sánh Team */
+      [data-hni-panel="team-chart"] {
+        box-sizing: border-box !important;
+        min-height: 330px !important;
+        min-width: 0 !important;
+      }
+      [data-hni-panel="team-chart"] canvas,
+      [data-hni-panel="team-chart"] svg {
+        max-width: 100% !important;
+        width: 100% !important;
+        min-height: 255px !important;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function findExactCardByTitle(titleText) {
+    const els = Array.from(document.querySelectorAll("h1, h2, h3, h4, strong, span, div"));
+    const heading = els.find(
+      (el) =>
+        el.children.length === 0 &&
+        (el.textContent || "").trim() === titleText &&
+        el.offsetHeight > 0
+    );
+    if (!heading) return null;
+
+    // Leo tối đa 4 cấp để tìm card chứa đúng 1 mục (không chứa tiêu đề của mục khác)
+    const otherTitles = ["1. Biểu đồ KPI Nhân sự", "2. So sánh Team 3 miền", "3. Biểu đồ So sánh Team", "KPI TT DVKH"].filter(
+      (t) => t !== titleText
+    );
+
+    let curr = heading.parentElement;
+    let bestMatch = heading.parentElement;
+    for (let i = 0; i < 4 && curr; i++) {
+      const txt = curr.innerText || "";
+      const leaksOtherSection = otherTitles.some((t) => txt.includes(t));
+      if (leaksOtherSection) break;
+      if (curr.querySelector("canvas, svg, table")) {
+        bestMatch = curr;
+      }
+      curr = curr.parentElement;
+    }
+    return bestMatch;
+  }
+
+  function hideZoomButtonsInCard(card) {
+    if (!card) return;
+    card.querySelectorAll("button, a, [role='button'], span, div").forEach((el) => {
+      if (el === card) return;
+      const rect = el.getBoundingClientRect();
+      const hasSvg = Boolean(el.querySelector("svg"));
+      const label = ((el.getAttribute("aria-label") || "") + " " + (el.title || "")).toLowerCase();
+      const text = (el.textContent || "").trim();
+
+      const isMagnifier =
+        (hasSvg && rect.width > 0 && rect.width <= 44 && rect.height > 0 && rect.height <= 44 && !text) ||
+        /zoom|kính lúp|phóng to/i.test(label) ||
+        text === "🔍";
+
+      if (isMagnifier) {
+        el.setAttribute("data-hni-zoom-hidden", "true");
+      }
+    });
+  }
+
+  function applyLayoutBalance() {
+    injectPanelStyles();
+
+    const kpiChartCard = findExactCardByTitle("1. Biểu đồ KPI Nhân sự");
+    const regionTableCard = findExactCardByTitle("2. So sánh Team 3 miền");
+    const teamChartCard = findExactCardByTitle("3. Biểu đồ So sánh Team");
+
+    if (kpiChartCard) {
+      kpiChartCard.setAttribute("data-hni-panel", "kpi-chart");
+      hideZoomButtonsInCard(kpiChartCard);
+    }
+
+    if (regionTableCard) {
+      regionTableCard.setAttribute("data-hni-panel", "region-table");
+      hideZoomButtonsInCard(regionTableCard);
+      regionTableCard.querySelectorAll("*").forEach((sub) => {
+        const s = window.getComputedStyle(sub);
+        if (s.overflowX === "auto" || s.overflowX === "scroll") {
+          sub.style.setProperty("overflow-x", "visible", "important");
+        }
+      });
+    }
+
+    if (teamChartCard) {
+      teamChartCard.setAttribute("data-hni-panel", "team-chart");
+      hideZoomButtonsInCard(teamChartCard);
+    }
+
+    // Chỉ gộp lưới cho 2 card mục 2 & mục 3 nếu chúng là anh em trực tiếp và không chứa bảng KPI bên phải
+    if (
+      regionTableCard &&
+      teamChartCard &&
+      regionTableCard.parentElement === teamChartCard.parentElement &&
+      !(teamChartCard.parentElement.innerText || "").includes("KPI TT DVKH")
+    ) {
+      teamChartCard.parentElement.classList.add("hni-left-subrow");
+    }
+
+    document.querySelectorAll("[role='dialog']").forEach((dlg) => {
+      const txt = dlg.innerText || "";
+      if (/1\. Biểu đồ KPI Nhân sự|2\. So sánh Team 3 miền|3\. Biểu đồ So sánh Team/.test(txt)) {
+        dlg.style.setProperty("display", "none", "important");
+      }
+    });
+
+    window.dispatchEvent(new Event("resize"));
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      applyLayoutBalance();
+      setTimeout(() => window.dispatchEvent(new Event("resize")), 250);
+    });
+  } else {
+    applyLayoutBalance();
+    setTimeout(() => window.dispatchEvent(new Event("resize")), 250);
+  }
+
+  let timer = null;
+  const observer = new MutationObserver(() => {
+    clearTimeout(timer);
+    timer = setTimeout(applyLayoutBalance, 80);
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+})();
