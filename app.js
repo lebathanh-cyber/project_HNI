@@ -624,6 +624,7 @@
     renderVtoAmBlocks(data.extraOverview);
     renderShiftTable(data);
     applyStaffQuickFilter(data);
+    window.dispatchEvent(new Event("hni:kpi-data"));
   }
 
   if (staffQuickSearchInput) {
@@ -2167,7 +2168,7 @@
       stack = document.createElement("div");
       stack.id = WRAPPER_ID;
       parent.insertBefore(stack, headerRow);
-    } else if (stack.parentElement !== parent) {
+    } else if (parent !== stack && stack.parentElement !== parent) {
       parent.insertBefore(stack, headerRow);
     }
 
@@ -2459,7 +2460,8 @@
         });
       }
 
-    } catch (_) {
+    } catch (err) {
+      console.warn("Thanh KPI team:", err);
     } finally {
       isApplyingDom = false;
     }
@@ -2477,6 +2479,8 @@
   } else {
     scheduleInitialSync();
   }
+
+  window.addEventListener("hni:kpi-data", renderTeamKpiQuickBar);
 
   let debounceTimer = null;
   const observer = new MutationObserver((mutations) => {
