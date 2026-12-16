@@ -2552,7 +2552,6 @@
 // === CỘT QC (ĐẾM SỐ LẦN LỖI TRONG THÁNG THỰC TẾ TỪ SHEET DATA QC) ===
 (function initQcErrorColumn() {
   const QC_SHEET_ID = "1gHpj0I0NrOgpAzANSQWKmviPAXAeR2ivpZqoCAEJG3I";
-  const QC_SHEET_NAME = "Data";
   const QC_STYLE_ID = "hni-qc-col-style";
 
   let qcByMs = new Map();
@@ -2568,6 +2567,8 @@
     const m = now.getMonth() + 1;
     const y = now.getFullYear();
     return {
+      m,
+      y,
       key: `${m}/${y}`,
       prefix: `tháng ${m}/${y}`
     };
@@ -2586,6 +2587,35 @@
 
   function normalizeMs(val) {
     return String(val || "").replace(/\.0$/, "").trim();
+  }
+
+  function isSameMonthValue(monthRaw, m, y) {
+    if (monthRaw === null || monthRaw === undefined) return false;
+
+    // Nếu Google Sheets / gviz trả về Date object hoặc chuỗi Date(YYYY,M,D)
+    if (monthRaw instanceof Date && !isNaN(monthRaw.getTime())) {
+      return monthRaw.getMonth() + 1 === m && monthRaw.getFullYear() === y;
+    }
+    const rawStr = String(monthRaw).trim();
+    const gvizDateMatch = rawStr.match(/^Date\(\s*(\d{4})\s*,\s*(\d{1,2})\s*,\s*(\d{1,2})\s*\)$/i);
+    if (gvizDateMatch) {
+      const py = parseInt(gvizDateMatch[1], 10);
+      const pm0 = parseInt(gvizDateMatch[2], 10); // gviz month is 0-based
+      return py === y && pm0 + 1 === m;
+    }
+
+    const norm = rawStr.replace(/\s+/g, " ").toLowerCase();
+    if (!norm || norm === "tháng") return false;
+
+    const key = `${m}/${y}`;
+    const prefix = `tháng ${m}/${y}`;
+    if (norm === prefix || norm === key || norm.endsWith(" " + key)) {
+      return true;
+    }
+
+    // Khớp dạng m/yyyy hoặc mm/yyyy bất kỳ chỗ nào trong chuỗi
+    const mRegex = new RegExp(`(?:^|[^\d])0?${m}\s*\/\s*${y}(?:$|[^\d])`);
+    return mRegex.test(norm);
   }
 
   function injectQcStyles() {
@@ -2634,73 +2664,90 @@
     return JSON.parse(rawText.slice(start, end + 1));
   }
 
-  function fetchQcCounts() {
-    const { key, prefix } = getCurrentMonthLabels();
-    if (isFetching) return;
-    isFetching = true;
+  function parseRowsFromGviz(json, m, y) {
+    const rows = (json && json.table && json.table.rows) || [];
+    const nextByMs = new Map();
+    const nextByName = new Map();
+    const nextDetailsMs = new Map();
+    const nextDetailsName = new Map();
+    let matchedCount = 0;
 
-    const url =
-      `https://docs.google.com/spreadsheets/d/${QC_SHEET_ID}/gviz/tq` +
-      `?sheet=${encodeURIComponent(QC_SHEET_NAME)}&tqx=out:json&_=${Date.now()}`;
+    rows.forEach((r) => {
+      const cells = (r && r.c) || [];
+      const monthFormatted = cells[0] && cells[0].f != null ? cells[0].f : "";
+      const monthVal = cells[0] && cells[0].v != null ? cells[0].v : "";
+      const msRaw = cells[1] ? (cells[1].f != null ? cells[1].f : cells[1].v) : "";
+      const nameRaw = cells[3] ? (cells[3].f != null ? cells[3].f : cells[3].v) : "";
+      const ticketRaw = cells[4] ? (cells[4].f != null ? cells[4].f : cells[4].v) : "";
+      const contentRaw = cells[6] ? (cells[6].f != null ? cells[6].f : cells[6].v) : "";
 
-    fetch(url)
+      const isCurrentMonth =
+        isSameMonthValue(monthFormatted, m, y) || isSameMonthValue(monthVal, m, y);
+      if (!isCurrentMonth) return;
+
+      const ms = normalizeMs(msRaw);
+      const nameNorm = normalizeText(nameRaw);
+      if (!ms && !nameNorm) return;
+
+      matchedCount++;
+      const noteLine = [String(ticketRaw || "").trim(), String(contentRaw || "").trim()]
+        .filter(Boolean)
+        .join(": ");
+
+      if (ms) {
+        nextByMs.set(ms, (nextByMs.get(ms) || 0) + 1);
+        if (noteLine) {
+          const arr = nextDetailsMs.get(ms) || [];
+          arr.push(noteLine);
+          nextDetailsMs.set(ms, arr);
+        }
+      }
+      if (nameNorm) {
+        nextByName.set(nameNorm, (nextByName.get(nameNorm) || 0) + 1);
+        if (noteLine) {
+          const arr = nextDetailsName.get(nameNorm) || [];
+          arr.push(noteLine);
+          nextDetailsName.set(nameNorm, arr);
+        }
+      }
+    });
+
+    return { matchedCount, nextByMs, nextByName, nextDetailsMs, nextDetailsName };
+  }
+
+  function fetchGvizEndpoint(url) {
+    return fetch(url, { cache: "no-store" })
       .then((res) => {
         if (!res.ok) throw new Error("HTTP " + res.status);
         return res.text();
       })
-      .then((txt) => {
-        const json = parseGvizJson(txt);
-        const rows = (json && json.table && json.table.rows) || [];
-        const nextByMs = new Map();
-        const nextByName = new Map();
-        const nextDetailsMs = new Map();
-        const nextDetailsName = new Map();
+      .then((txt) => parseGvizJson(txt));
+  }
 
-        rows.forEach((r) => {
-          const cells = (r && r.c) || [];
-          const monthRaw = cells[0] ? (cells[0].f || cells[0].v || "") : "";
-          const msRaw = cells[1] ? (cells[1].f || cells[1].v || "") : "";
-          const nameRaw = cells[3] ? (cells[3].f || cells[3].v || "") : "";
-          const ticketRaw = cells[4] ? (cells[4].f || cells[4].v || "") : "";
-          const contentRaw = cells[6] ? (cells[6].f || cells[6].v || "") : "";
+  function fetchQcCounts() {
+    const { m, y, key } = getCurrentMonthLabels();
+    if (isFetching) return;
+    isFetching = true;
 
-          const monthNorm = String(monthRaw || "").replace(/\s+/g, " ").trim().toLowerCase();
-          if (!monthNorm || monthNorm === "tháng") return;
+    const ts = Date.now();
+    // Thử lấy tab mặc định trước, sau đó thử tab "Data" nếu cần
+    const primaryUrl = `https://docs.google.com/spreadsheets/d/${QC_SHEET_ID}/gviz/tq?tqx=out:json&_=${ts}`;
+    const namedUrl = `https://docs.google.com/spreadsheets/d/${QC_SHEET_ID}/gviz/tq?sheet=Data&tqx=out:json&_=${ts}`;
 
-          const isCurrentMonth =
-            monthNorm === prefix ||
-            monthNorm.endsWith(" " + key) ||
-            monthNorm === key;
-          if (!isCurrentMonth) return;
-
-          const ms = normalizeMs(msRaw);
-          const nameNorm = normalizeText(nameRaw);
-          const noteLine = [String(ticketRaw || "").trim(), String(contentRaw || "").trim()]
-            .filter(Boolean)
-            .join(": ");
-
-          if (ms) {
-            nextByMs.set(ms, (nextByMs.get(ms) || 0) + 1);
-            if (noteLine) {
-              const arr = nextDetailsMs.get(ms) || [];
-              arr.push(noteLine);
-              nextDetailsMs.set(ms, arr);
-            }
-          }
-          if (nameNorm) {
-            nextByName.set(nameNorm, (nextByName.get(nameNorm) || 0) + 1);
-            if (noteLine) {
-              const arr = nextDetailsName.get(nameNorm) || [];
-              arr.push(noteLine);
-              nextDetailsName.set(nameNorm, arr);
-            }
-          }
+    fetchGvizEndpoint(primaryUrl)
+      .then((json1) => {
+        const res1 = parseRowsFromGviz(json1, m, y);
+        if (res1.matchedCount > 0) return res1;
+        return fetchGvizEndpoint(namedUrl).then((json2) => {
+          const res2 = parseRowsFromGviz(json2, m, y);
+          return res2.matchedCount > 0 ? res2 : res1;
         });
-
-        qcByMs = nextByMs;
-        qcByName = nextByName;
-        qcDetailsByMs = nextDetailsMs;
-        qcDetailsByName = nextDetailsName;
+      })
+      .then((parsed) => {
+        qcByMs = parsed.nextByMs;
+        qcByName = parsed.nextByName;
+        qcDetailsByMs = parsed.nextDetailsMs;
+        qcDetailsByName = parsed.nextDetailsName;
         qcLoadedMonth = key;
         renderQcColumn();
       })
@@ -2777,7 +2824,6 @@
         qcTh.title = "Số lần lỗi QC (" + monthInfo.prefix + ")";
       }
 
-      // Chèn ngay sau cột CA TRỰC (tức ngay trước cột KPI)
       const desiredHeaderAfter = caTrucIdx >= 0 ? ths[caTrucIdx] : null;
       const desiredHeaderBefore = kpiThIdx >= 0 ? ths[kpiThIdx] : null;
       if (desiredHeaderAfter && qcTh.previousElementSibling !== desiredHeaderAfter) {
@@ -2804,7 +2850,6 @@
           qcTd.className = "hni-qc-col-cell";
         }
 
-        // Cột gốc của bảng Tổng hợp: [0] Mã số, [1] Nhân sự, [2] Level, [3] Ca trực, [4] KPI
         const shiftTd = cells[3] || null;
         const kpiTd =
           Array.from(tr.children).find((td) => td.querySelector(".pill-kpi")) ||
