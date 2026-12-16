@@ -1778,3 +1778,128 @@
   });
   observer.observe(document.body, { childList: true, subtree: true });
 })();
+
+// === AUTO RESIZE MODAL KÍNH LÚP THEO TỪNG MỤC ===
+(function initSmartZoomModalResize() {
+  const PRESETS = {
+    // 1. Biểu đồ KPI Nhân sự: ngang rộng để cột tên nhân sự thoáng, cao vừa đủ biểu đồ + chú thích
+    "1. Biểu đồ KPI Nhân sự": {
+      width: "min(92vw, 1180px)",
+      maxWidth: "94vw",
+      height: "auto",
+      maxHeight: "82vh"
+    },
+    // 2. So sánh Team 3 miền: bảng 8 dòng gọn bề ngang, không dư mảng trắng lớn bên phải/dưới
+    "2. So sánh Team 3 miền": {
+      width: "min(86vw, 920px)",
+      maxWidth: "92vw",
+      height: "auto",
+      maxHeight: "80vh"
+    },
+    // 3. Biểu đồ So sánh Team: 7 team nên khung gọn vừa phải, cân đối với chiều cao cột
+    "3. Biểu đồ So sánh Team": {
+      width: "min(78vw, 880px)",
+      maxWidth: "90vw",
+      height: "auto",
+      maxHeight: "82vh"
+    }
+  };
+
+  function getZoomScaleFactor(modalEl) {
+    const pctText = Array.from(modalEl.querySelectorAll("span, div, button"))
+      .map((el) => (el.textContent || "").trim())
+      .find((t) => /^\d{2,3}%$/.test(t));
+    if (!pctText) return 1;
+    const num = parseInt(pctText, 10);
+    return Number.isFinite(num) && num > 0 ? num / 100 : 1;
+  }
+
+  function findActiveZoomModal() {
+    const candidates = Array.from(document.querySelectorAll("div, section, dialog"));
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const el = candidates[i];
+      const text = el.innerText || "";
+      const hasCloseOrZoom =
+        el.querySelector("canvas, svg, table") &&
+        (/1\. Biểu đồ KPI Nhân sự|2\. So sánh Team 3 miền|3\. Biểu đồ So sánh Team/.test(text));
+      if (!hasCloseOrZoom) continue;
+
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      const isOverlayBox =
+        rect.width >= 320 &&
+        rect.height >= 180 &&
+        rect.width < window.innerWidth &&
+        rect.height < window.innerHeight &&
+        style.display !== "none" &&
+        style.visibility !== "hidden";
+
+      if (isOverlayBox) return el;
+    }
+    return null;
+  }
+
+  function applySmartModalSize() {
+    const modal = findActiveZoomModal();
+    if (!modal) return;
+
+    const fullText = modal.innerText || "";
+    const matchedKey = Object.keys(PRESETS).find((key) => fullText.includes(key));
+    const preset = matchedKey
+      ? PRESETS[matchedKey]
+      : {
+          width: "min(84vw, 960px)",
+          maxWidth: "92vw",
+          height: "auto",
+          maxHeight: "82vh"
+        };
+
+    const scale = getZoomScaleFactor(modal);
+
+    modal.style.setProperty("width", preset.width, "important");
+    modal.style.setProperty("max-width", preset.maxWidth, "important");
+    modal.style.setProperty("height", preset.height, "important");
+    modal.style.setProperty("max-height", preset.maxHeight, "important");
+    modal.style.setProperty("overflow", "auto", "important");
+    modal.style.setProperty("box-sizing", "border-box", "important");
+
+    // Thu gọn khoảng trống dư bên trong thân modal nếu có wrapper ép chiều cao lớn
+    Array.from(modal.children).forEach((child) => {
+      const cStyle = window.getComputedStyle(child);
+      if (cStyle.flexGrow === "1" || parseFloat(cStyle.minHeight) > 360) {
+        child.style.setProperty("flex", "0 1 auto", "important");
+        child.style.setProperty("min-height", "0px", "important");
+        child.style.setProperty("height", "auto", "important");
+      }
+    });
+
+    // Áp dụng scale nhẹ khi bấm nút - / +
+    const contentBox = modal.querySelector("canvas, svg, table");
+    if (contentBox && contentBox.parentElement) {
+      const targetWrap =
+        contentBox.closest("[data-zoom-content]") || contentBox.parentElement;
+      if (targetWrap !== modal) {
+        targetWrap.style.transformOrigin = "top center";
+        targetWrap.style.transform = scale === 1 ? "" : `scale(${scale})`;
+      }
+    }
+  }
+
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button, a, [role='button']");
+    if (!btn) return;
+    const isZoomTrigger =
+      btn.querySelector("svg") ||
+      /^[+\-×x✕]$/.test((btn.textContent || "").trim()) ||
+      /zoom|kính lúp/i.test(btn.getAttribute("aria-label") || btn.title || "");
+    if (isZoomTrigger) {
+      setTimeout(applySmartModalSize, 40);
+      setTimeout(applySmartModalSize, 160);
+    }
+  });
+
+  const observer = new MutationObserver(() => {
+    applySmartModalSize();
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+})();
