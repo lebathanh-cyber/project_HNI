@@ -1966,10 +1966,12 @@
   observer.observe(document.body, { childList: true, subtree: true });
 })();
 
-// === THANH TỔNG QUAN % KPI CÁC TEAM (1 HÀNG, GIẢM DẦN, CLICK CUỘN TỚI BẢNG TEAM) ===
+// === THANH TỔNG QUAN % KPI CÁC TEAM (1 HÀNG, 2 DÒNG TÊN + % KPI, KHÔNG NHÁY, CLICK CUỘN TỚI TEAM) ===
 (function initTeamKpiQuickBar() {
   const BAR_ID = "hniTeamKpiQuickBar";
   const STYLE_ID = "hni-team-kpi-quickbar-style";
+  let isScrollingProgrammatically = false;
+  let lastRenderSignature = "";
 
   function injectQuickBarStyles() {
     if (document.getElementById(STYLE_ID)) return;
@@ -1984,34 +1986,31 @@
         width: 100%;
         box-sizing: border-box;
         margin: 6px 0 8px 0;
-        padding: 2px 0;
-        overflow: hidden;
+        padding: 0;
       }
       .hni-team-chip {
         flex: 1 1 0;
         min-width: 0;
-        display: inline-flex;
+        display: flex;
+        flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 4px;
-        padding: 4px 6px;
+        gap: 2px;
+        padding: 5px 4px;
         border-radius: 8px;
         border: 1px solid #cbd5e1;
-        background: #f8fafc;
+        background: #ffffff;
         color: #1e293b;
-        font-size: 11px;
+        font-size: 10.5px;
         line-height: 1.15;
         cursor: pointer;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+        user-select: none;
+        transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
       }
       .hni-team-chip:hover {
         background: #eff6ff;
         border-color: #2563eb;
         color: #1d4ed8;
-        transform: translateY(-1px);
       }
       .hni-team-chip.is-active {
         background: #2563eb;
@@ -2019,17 +2018,22 @@
         color: #ffffff;
       }
       .hni-team-chip-name {
+        width: 100%;
+        text-align: center;
+        font-weight: 600;
+        font-size: 10px;
+        white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
-        font-weight: 600;
       }
       .hni-team-chip-pct {
         font-weight: 700;
-        flex-shrink: 0;
-        padding: 1px 4px;
+        font-size: 11px;
+        padding: 1px 6px;
         border-radius: 6px;
         background: rgba(37, 99, 235, 0.1);
         color: #1d4ed8;
+        white-space: nowrap;
       }
       .hni-team-chip.is-active .hni-team-chip-pct {
         background: rgba(255, 255, 255, 0.22);
@@ -2037,8 +2041,8 @@
       }
       .hni-team-target-highlight {
         outline: 2px solid #2563eb !important;
+        outline-offset: 2px;
         border-radius: 8px;
-        transition: outline-color 0.3s ease;
       }
     `;
     document.head.appendChild(style);
@@ -2052,17 +2056,17 @@
     return Number.isFinite(num) ? num : null;
   }
 
-  function formatPercentText(pctNum, rawFallback) {
+  function formatPercentText(pctNum) {
     if (typeof pctNum === "number" && Number.isFinite(pctNum)) {
       return `${pctNum.toFixed(2).replace(".", ",")}%`;
     }
-    return rawFallback || "—";
+    return "—";
   }
 
   function collectTeamKpiItems() {
     const itemsMap = new Map();
 
-    // 1. Ưu tiên đọc từ bảng "2. So sánh Team 3 miền" (có sẵn TỶ LỆ ĐẠT / % KPI và tên Team)
+    // 1. Lấy từ bảng "2. So sánh Team 3 miền"
     const tables = Array.from(document.querySelectorAll("table"));
     for (const tbl of tables) {
       const headers = Array.from(tbl.querySelectorAll("thead th, tr:first-child th, tr:first-child td")).map((h) =>
@@ -2093,7 +2097,7 @@
       }
     }
 
-    // 2. Bổ sung hoặc tính trung bình % KPI từ các khối/bảng chi tiết từng Team (nếu chưa có trong bảng 3 miền)
+    // 2. Bổ sung các team chi tiết nếu chưa có trong bảng 3 miền
     const teamHeadingEls = Array.from(document.querySelectorAll("h1, h2, h3, h4, strong, div, span, p")).filter(
       (el) => {
         if (el.closest(`#${BAR_ID}`)) return false;
@@ -2107,7 +2111,6 @@
       const key = name.toLowerCase();
       if (itemsMap.has(key)) return;
 
-      // Tìm bảng/khối ngay sau tiêu đề team để lấy dòng tổng hoặc trung bình cột TỔNG KPI
       let container = heading.parentElement;
       let targetTable = null;
       for (let i = 0; i < 4 && container; i++) {
@@ -2121,11 +2124,9 @@
       const kpiIdx = ths.findIndex((t) => t.includes("TỔNG KPI") || t.includes("TONG KPI") || t === "KPI");
       if (kpiIdx < 0) return;
 
-      const bodyRows = Array.from(targetTable.querySelectorAll("tbody tr"));
       const vals = [];
-      bodyRows.forEach((r) => {
-        const rowTxt = (r.textContent || "").trim();
-        if (/tỷ lệ\s*%/i.test(rowTxt)) return;
+      targetTable.querySelectorAll("tbody tr").forEach((r) => {
+        if (/tỷ lệ\s*%/i.test((r.textContent || "").trim())) return;
         const c = r.children[kpiIdx];
         if (!c) return;
         const v = parsePercentValue(c.textContent);
@@ -2138,31 +2139,61 @@
       }
     });
 
-    // Sắp xếp giảm dần theo % KPI (cao nhất đứng đầu)
     return Array.from(itemsMap.values()).sort((a, b) => b.pct - a.pct);
   }
 
-  function findTeamSectionElement(teamName) {
-    const targetLower = teamName.trim().toLowerCase();
-    const candidates = Array.from(document.querySelectorAll("h1, h2, h3, h4, strong, div, span, p")).filter(
-      (el) => {
-        if (el.closest(`#${BAR_ID}`)) return false;
-        const t = (el.textContent || "").trim().toLowerCase();
-        return t === targetLower || t.startsWith(targetLower + " ");
-      }
-    );
+  function findTeamTargetElement(teamName) {
+    const cleanTarget = teamName.trim().toLowerCase();
 
-    for (const el of candidates) {
-      if (el.offsetHeight > 0 && el.offsetWidth > 0) {
-        let box = el.parentElement;
-        for (let i = 0; i < 3 && box; i++) {
-          if (box.querySelector("table") && box.getBoundingClientRect().height > 80) {
-            return box;
-          }
-          box = box.parentElement;
+    // Tìm chính xác phần tử tiêu đề / header có chứa tên team (bỏ qua thanh quickbar và bảng so sánh 3 miền)
+    const allEls = Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, strong, div, span, p, td, th"));
+    const matches = allEls.filter((el) => {
+      if (el.closest(`#${BAR_ID}`)) return false;
+      if (el.offsetHeight <= 0 || el.offsetWidth <= 0) return false;
+      const txt = (el.textContent || "").trim().toLowerCase();
+      if (!txt) return false;
+      const isExactOrPrefix = txt === cleanTarget || txt.startsWith(cleanTarget + " ") || txt.startsWith(cleanTarget + " -");
+      if (!isExactOrPrefix) return false;
+      // Bỏ qua nếu nằm trong bảng "2. So sánh Team 3 miền"
+      const inRegionCompare = Boolean(el.closest("table")) && (el.closest("table").innerText || "").includes("RANK");
+      return !inRegionCompare;
+    });
+
+    // Ưu tiên phần tử lá hoặc tiêu đề gần bảng dữ liệu nhất
+    const leafOrHeading =
+      matches.find((el) => el.children.length === 0 && el.tagName !== "TD") || matches[0] || null;
+
+    if (leafOrHeading) {
+      let box = leafOrHeading.parentElement;
+      for (let i = 0; i < 3 && box; i++) {
+        if (box.querySelector("table") && box.getBoundingClientRect().height >= 90) {
+          return box;
         }
-        return el;
+        box = box.parentElement;
       }
+      return leafOrHeading;
+    }
+
+    // Nếu là Team HNI Thành (thường nằm ở bảng đầu tiên "TT DVKH T12")
+    if (cleanTarget.includes("hni")) {
+      const kpiBar = document.getElementById(BAR_ID);
+      if (kpiBar && kpiBar.nextElementSibling) {
+        return kpiBar.nextElementSibling;
+      }
+    }
+
+    return null;
+  }
+
+  function findScrollableContainer(el) {
+    let curr = el ? el.parentElement : null;
+    while (curr && curr !== document.body && curr !== document.documentElement) {
+      const st = window.getComputedStyle(curr);
+      const overflowY = st.overflowY;
+      if ((overflowY === "auto" || overflowY === "scroll") && curr.scrollHeight > curr.clientHeight + 30) {
+        return curr;
+      }
+      curr = curr.parentElement;
     }
     return null;
   }
@@ -2171,37 +2202,27 @@
     document.querySelectorAll(`#${BAR_ID} .hni-team-chip`).forEach((c) => c.classList.remove("is-active"));
     if (chipEl) chipEl.classList.add("is-active");
 
-    const targetEl = findTeamSectionElement(teamName);
-    if (!targetEl) return;
+    const target = findTeamTargetElement(teamName);
+    if (!target) return;
 
-    // Tìm vùng cuộn gần nhất chứa targetEl (hoặc window nếu trang cuộn chính)
-    let scrollParent = targetEl.parentElement;
-    let customScroller = null;
-    while (scrollParent && scrollParent !== document.body) {
-      const st = window.getComputedStyle(scrollParent);
-      const canScrollY =
-        (st.overflowY === "auto" || st.overflowY === "scroll") &&
-        scrollParent.scrollHeight > scrollParent.clientHeight + 20;
-      if (canScrollY) {
-        customScroller = scrollParent;
-        break;
-      }
-      scrollParent = scrollParent.parentElement;
-    }
+    isScrollingProgrammatically = true;
+    const scroller = findScrollableContainer(target);
 
-    if (customScroller) {
-      const scrollerRect = customScroller.getBoundingClientRect();
-      const targetRect = targetEl.getBoundingClientRect();
-      const nextTop = customScroller.scrollTop + (targetRect.top - scrollerRect.top) - 12;
-      customScroller.scrollTo({ top: Math.max(0, nextTop), behavior: "smooth" });
+    if (scroller) {
+      const scrollerRect = scroller.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const targetTop = scroller.scrollTop + (targetRect.top - scrollerRect.top) - 10;
+      scroller.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
     } else {
-      targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      const y = target.getBoundingClientRect().top + window.scrollY - 80;
+      window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
     }
 
-    targetEl.classList.add("hni-team-target-highlight");
+    target.classList.add("hni-team-target-highlight");
     setTimeout(() => {
-      targetEl.classList.remove("hni-team-target-highlight");
-    }, 1200);
+      target.classList.remove("hni-team-target-highlight");
+      isScrollingProgrammatically = false;
+    }, 900);
   }
 
   function findKpiInsertionAnchor() {
@@ -2210,7 +2231,6 @@
     );
     if (!kpiTitle) return null;
 
-    // Tìm dòng header của khối KPI TT DVKH (chứa ô tìm kiếm hoặc nút "Tất cả")
     let curr = kpiTitle.parentElement;
     for (let i = 0; i < 4 && curr; i++) {
       const hasSearchOrFilter =
@@ -2228,17 +2248,22 @@
   }
 
   function renderTeamKpiQuickBar() {
+    if (isScrollingProgrammatically) return;
     injectQuickBarStyles();
+
     const items = collectTeamKpiItems();
     const anchor = findKpiInsertionAnchor();
     if (!anchor || !anchor.parent) return;
 
+    const signature = items.map((x) => `${x.name}:${x.pct.toFixed(2)}`).join("|");
     let bar = document.getElementById(BAR_ID);
+
     if (!bar) {
       bar = document.createElement("div");
       bar.id = BAR_ID;
       bar.setAttribute("role", "navigation");
       bar.setAttribute("aria-label", "KPI tổng quan các team");
+      lastRenderSignature = "";
     }
 
     if (bar.parentElement !== anchor.parent || bar.nextElementSibling !== anchor.insertBeforeEl) {
@@ -2246,9 +2271,17 @@
     }
 
     if (items.length === 0) {
-      bar.innerHTML = "";
+      if (lastRenderSignature !== "__EMPTY__") {
+        bar.innerHTML = "";
+        lastRenderSignature = "__EMPTY__";
+      }
       return;
     }
+
+    if (signature === lastRenderSignature && bar.children.length === items.length) {
+      return;
+    }
+    lastRenderSignature = signature;
 
     const activeName = (bar.querySelector(".hni-team-chip.is-active .hni-team-chip-name")?.textContent || "").trim();
 
@@ -2257,7 +2290,7 @@
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = "hni-team-chip" + (activeName === item.name ? " is-active" : "");
-      chip.title = `${item.name}: ${formatPercentText(item.pct)} — Bấm để cuộn tới bảng KPI team`;
+      chip.title = `${item.name} — ${formatPercentText(item.pct)}`;
 
       const nameSpan = document.createElement("span");
       nameSpan.className = "hni-team-chip-name";
@@ -2281,9 +2314,17 @@
   }
 
   let debounceTimer = null;
-  const observer = new MutationObserver(() => {
+  const observer = new MutationObserver((mutations) => {
+    // Bỏ qua các mutation do chính quickbar hoặc highlight tạo ra để không bị nháy
+    const isSelfChange = mutations.every((m) => {
+      const t = m.target;
+      if (!(t instanceof Element)) return false;
+      return Boolean(t.closest(`#${BAR_ID}`)) || t.classList.contains("hni-team-target-highlight");
+    });
+    if (isSelfChange || isScrollingProgrammatically) return;
+
     clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(renderTeamKpiQuickBar, 120);
+    debounceTimer = setTimeout(renderTeamKpiQuickBar, 150);
   });
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
 })();
