@@ -2551,7 +2551,7 @@
 
 // === CS QUALITY DASHBOARD & CLICK SỐ LỖI ĐỂ CUỘN TỚI NHÂN SỰ ===
 (function initCsQualityDashboardWidget() {
-  const QC_ERRORS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbw8pQARUsuk4PNmA2XgNuyR9uVII96DSJLSkXjifWBUhdykqeWNOtbG7FbmaYbvxqEXqA/exec";
+  const QC_ERRORS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycby0PTjG5Dureb1komzO6FmZljOQ2krq6t9kypiA54scJ5SEvly6XV-lkSncZ-Q5wHdVlA/exec";
   const BOX_ID = "csQualityDashboardBox";
   const STYLE_ID = "cs-quality-dashboard-style";
   // Đổi "center" -> "start" nếu muốn đưa khung lên sát đầu màn hình
@@ -2904,6 +2904,7 @@
 
     const cbName = "__csqd_cb_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
     const url = new URL(QC_ERRORS_WEB_APP_URL);
+    url.searchParams.set("action", "getQcSummary");
     url.searchParams.set("month", String(currentMonth));
     url.searchParams.set("callback", cbName);
 
