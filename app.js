@@ -489,7 +489,7 @@
     const st = document.createElement("style");
     st.id = "hniCalStyles";
     st.textContent =
-      "#shiftDayBtn{margin-left:8px;margin-right:auto;padding:4px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#0f172a;font:600 12px inherit;font-family:inherit;cursor:pointer}" +
+      "#shiftDayBtn{margin-left:auto;margin-right:10px;padding:4px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#0f172a;font:600 12px inherit;font-family:inherit;cursor:pointer}" +
       "#shiftCalendar{position:fixed;z-index:9999;width:300px;box-sizing:border-box;padding:12px;background:#fff;color:#000;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 10px 28px rgba(15,23,42,.18)}" +
       "#shiftCalendar[hidden]{display:none}" +
       "#shiftCalendar .cal-title{font-weight:700;font-size:14px;margin:2px 4px 10px}" +
@@ -587,6 +587,19 @@
     renderCalendar();
   }
 
+  // Lấy nhanh qua Vercel; onData có thể chạy 2 lần (bản đệm, rồi bản mới)
+  function fetchFast(action, forceRefresh, onData) {
+    const direct = () => callBackendApi(action, { forceRefresh: forceRefresh ? "1" : "0" }, 45000).then(onData);
+    if (forceRefresh) return direct();
+    return fetch("/api/data?action=" + action)
+      .then(r => { if (!r.ok) throw new Error("proxy " + r.status); return r.json(); })
+      .then(data => {
+        onData(data);
+        // Bản đệm cũ hơn 3 phút thì lấy thêm bản mới, lỗi thì giữ bản đang có
+        if (Date.now() - data.fetchedAt > 180000) return direct().catch(() => {});
+      }, direct);
+  }
+
   function getDayShifts() {
     const label = String((latestDashboardData && latestDashboardData.dateLabel) || "").slice(3);
     if (!monthShifts || monthShifts.monthLabel !== label) return null;
@@ -596,10 +609,10 @@
   function loadMonthShifts(forceRefresh) {
     const requestId = ++dayRequestId;
     dayError = "";
-    callBackendApi("getShiftMonth", { forceRefresh: forceRefresh ? "1" : "0" })
-      .then(res => {
+    fetchFast("getShiftMonth", forceRefresh, res => {
         if (requestId !== dayRequestId) return;
         monthShifts = res;
+        try { localStorage.setItem("hni_month_v1", JSON.stringify(res)); } catch (e) {}
         if (selectedDay) renderShiftTable(latestDashboardData);
       })
       .catch(err => {
@@ -788,14 +801,14 @@
     });
   }
 
+  let loadRequestId = 0;
+
   function loadData(forceRefresh) {
     loadMonthShifts(forceRefresh);
     document.getElementById("lastSyncText").textContent = "Đang đồng bộ...";
-    callBackendApi("getTabData", {
-      tabName: "",
-      forceRefresh: forceRefresh ? "1" : "0"
-    }, 45000)
-      .then(data => {
+    const requestId = ++loadRequestId;
+    fetchFast("getTabData", forceRefresh, data => {
+        if (requestId !== loadRequestId) return;
         renderDashboard(data);
         try { localStorage.setItem("hni_dash_v1", JSON.stringify(data)); } catch (e) {}
       })
@@ -812,6 +825,7 @@
   // Mở trang: hiện ngay dữ liệu lần trước (cùng ngày) trong lúc chờ đồng bộ
   function showSavedDashboard() {
     try {
+      if (!monthShifts) monthShifts = JSON.parse(localStorage.getItem("hni_month_v1") || "null");
       const saved = JSON.parse(localStorage.getItem("hni_dash_v1") || "null");
       const today = new Date().toLocaleDateString("en-GB", { timeZone: "Asia/Ho_Chi_Minh" });
       if (!saved || saved.dateLabel !== today || latestDashboardData) return;
