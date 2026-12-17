@@ -2551,7 +2551,9 @@
 
 // === CS QUALITY DASHBOARD & CLICK SỐ LỖI ĐỂ CUỘN TỚI NHÂN SỰ ===
 (function initCsQualityDashboardWidget() {
-  const QC_ERRORS_WEB_APP_URL = "https://script.google.com/a/macros/kiotviet.com/s/AKfycbw8pQARUsuk4PNmA2XgNuyR9uVII96DSJLSkXjifWBUhdykqeWNOtbG7FbmaYbvxqEXqA/exec";
+  // Đọc trực tiếp từ Google Sheet (cần chia sẻ "Bất kỳ ai có đường liên kết - Người xem")
+  const QC_SHEET_ID = "1gHpj0l0NrOgpAzANSQWKmviPAXAeR2ivpZqoCAEJG3I";
+  const QC_SHEET_NAME = "Data";
   const BOX_ID = "csQualityDashboardBox";
   const STYLE_ID = "cs-quality-dashboard-style";
   // Đổi "center" -> "start" nếu muốn đưa khung lên sát đầu màn hình
@@ -2560,6 +2562,7 @@
   let latestQcCounts = {};
   let latestQcItems = [];
   let latestMonth = new Date().getMonth() + 1;
+  let qcState = "loading"; // loading | ok | error
 
   function esc(v) {
     return String(v || "")
@@ -2798,6 +2801,13 @@
 
     if (!tbody) return;
 
+    if (qcState !== "ok") {
+      if (metaEl) metaEl.textContent = `Tháng ${monthNum || latestMonth}`;
+      const msg = qcState === "error" ? "Không tải được dữ liệu QC. Vui lòng kiểm tra quyền chia sẻ Google Sheet." : "Đang tải dữ liệu lỗi QC theo tháng...";
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#64748b;padding:14px;">${msg}</td></tr>`;
+      return;
+    }
+
     if (!list.length) {
       tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#64748b;padding:14px;">Không có lỗi QC trong tháng ${monthNum || latestMonth}.</td></tr>`;
       return;
@@ -2855,7 +2865,11 @@
         tr.insertBefore(cell, kpiTd);
       }
 
-      if (count > 0) {
+      if (qcState !== "ok") {
+        const mark = qcState === "error" ? "!" : "…";
+        const tip = qcState === "error" ? "Không tải được dữ liệu QC" : "Đang tải dữ liệu QC";
+        cell.innerHTML = `<span style="color:#94a3b8;font-weight:600;" title="${tip}">${mark}</span>`;
+      } else if (count > 0) {
         cell.innerHTML = `<button type="button" class="csqd-click-btn" data-jump-ms="${esc(ms)}" title="Bấm để xem chi tiết lỗi tại CS Quality Dashboard">${count}</button>`;
         const btn = cell.querySelector("button[data-jump-ms]");
         if (btn && !btn.dataset.bound) {
@@ -2871,69 +2885,85 @@
     });
   }
 
+  function markQcFailed() {
+    // Giữ số liệu cũ nếu trước đó đã tải thành công
+    if (qcState !== "ok") qcState = "error";
+    applyCountsToShiftTable(latestQcCounts);
+    renderQualityTable(latestQcItems, latestMonth);
+  }
+
+  // Cột A có thể là ô ngày hoặc chữ "Tháng 12/2026"
+  function parseMonthYear(cell) {
+    if (!cell) return null;
+    const d = /^Date\((\d+),(\d+)/.exec(String(cell.v));
+    if (d) return { year: Number(d[1]), month: Number(d[2]) + 1 };
+    const t = /(\d{1,2})\s*\/\s*(\d{4})/.exec(String(cell.f || cell.v || ""));
+    return t ? { month: Number(t[1]), year: Number(t[2]) } : null;
+  }
+
   function fetchQcData() {
     ensureCsQualityBox();
     applyCountsToShiftTable(latestQcCounts);
     renderQualityTable(latestQcItems, latestMonth);
 
-    if (!QC_ERRORS_WEB_APP_URL || !QC_ERRORS_WEB_APP_URL.startsWith("https://script.google.com/")) {
-      return;
-    }
-
-    const currentMonth = new Date().getMonth() + 1;
+    const now = new Date();
+    const currentMonth = now.getMonth() + 1;
+    const currentYear = now.getFullYear();
     latestMonth = currentMonth;
 
     const cbName = "__csqd_cb_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
-    const url = new URL(QC_ERRORS_WEB_APP_URL);
-    url.searchParams.set("month", String(currentMonth));
-    url.searchParams.set("callback", cbName);
+    const url = "https://docs.google.com/spreadsheets/d/" + QC_SHEET_ID +
+      "/gviz/tq?headers=1&sheet=" + encodeURIComponent(QC_SHEET_NAME) +
+      "&tqx=" + encodeURIComponent("out:json;responseHandler:" + cbName);
 
     let finished = false;
     const script = document.createElement("script");
-    const timer = setTimeout(() => {
-      if (finished) return;
-      finished = true;
-      cleanup();
-    }, 15000);
+    const timer = setTimeout(fail, 45000);
 
     function cleanup() {
+      finished = true;
       clearTimeout(timer);
       if (script.parentNode) script.parentNode.removeChild(script);
       try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
     }
 
+    function fail() {
+      if (finished) return;
+      cleanup();
+      markQcFailed();
+    }
+
     window[cbName] = function (res) {
       if (finished) return;
-      finished = true;
+      if (!res || res.status === "error" || !res.table) return fail();
       cleanup();
 
-      if (res && res.qcErrorCountsByMonth && res.qcErrorCountsByMonth.counts) {
-        latestQcCounts = res.qcErrorCountsByMonth.counts;
-      }
-      if (res && res.qcErrorRowsByMonth && Array.isArray(res.qcErrorRowsByMonth.items)) {
-        latestQcItems = res.qcErrorRowsByMonth.items;
-        latestMonth = Number(res.qcErrorRowsByMonth.month) || currentMonth;
-      }
+      const counts = {};
+      const items = [];
+      res.table.rows.forEach(function (row) {
+        const c = row.c || [];
+        const my = parseMonthYear(c[0]);
+        if (!my || my.month !== currentMonth || my.year !== currentYear) return;
 
+        const text = (i) => c[i] && c[i].v != null ? String(c[i].v).trim() : "";
+        const ms = text(1);
+        if (!ms) return;
+
+        counts[ms] = (counts[ms] || 0) + 1;
+        items.push({ maSo: ms, nhanSu: text(3), ticket: text(4), noiDungLoi: text(6) });
+      });
+
+      qcState = "ok";
+      latestQcCounts = counts;
+      latestQcItems = items;
       applyCountsToShiftTable(latestQcCounts);
       renderQualityTable(latestQcItems, latestMonth);
     };
 
-    script.src = url.toString();
+    script.src = url;
     script.async = true;
-    script.onerror = function () {
-      if (finished) return;
-      finished = true;
-      cleanup();
-      applyCountsToShiftTable(latestQcCounts);
-      renderQualityTable(latestQcItems, latestMonth);
-    };
-
-    try {
-      document.head.appendChild(script);
-    } catch (e) {
-      cleanup();
-    }
+    script.onerror = fail;
+    document.head.appendChild(script);
   }
 
   window.addEventListener("hni:kpi-data", fetchQcData);
