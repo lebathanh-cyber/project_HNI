@@ -2549,12 +2549,240 @@
   });
 })();
 
-// === HNI QC ===
-(function initQcMonthErrorColumn() {
-  const QC_ERRORS_WEB_APP_URL = "https://script.google.com/a/macros/kiotviet.com/s/AKfycbw8pQARUsuk4PNmA2XgNuyR9uVII96DSJLSkXjifWBUhdykqeWNOtbG7FbmaYbvxqEXqA/exec"; // Dán URL Web App của file Data QC vào đây (nếu có)
-  let latestQcCounts = {};
+// === CS QUALITY DASHBOARD & CLICK SỐ LỖI ĐỂ CUỘN TỚI NHÂN SỰ ===
+(function initCsQualityDashboardWidget() {
+  const QC_ERRORS_WEB_APP_URL = "https://script.google.com/a/macros/kiotviet.com/s/AKfycbw8pQARUsuk4PNmA2XgNuyR9uVII96DSJLSkXjifWBUhdykqeWNOtbG7FbmaYbvxqEXqA/exec";
+  const BOX_ID = "csQualityDashboardBox";
+  const STYLE_ID = "cs-quality-dashboard-style";
 
-  function ensureHeaderColumn() {
+  let latestQcCounts = {};
+  let latestQcItems = [];
+  let latestMonth = new Date().getMonth() + 1;
+
+  function esc(v) {
+    return String(v || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function injectStyles() {
+    if (document.getElementById(STYLE_ID)) return;
+    const style = document.createElement("style");
+    style.id = STYLE_ID;
+    style.textContent = `
+      #${BOX_ID} {
+        margin-top: 12px;
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+        padding: 12px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+        box-sizing: border-box;
+        width: 100%;
+      }
+      .csqd-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 10px;
+        padding-bottom: 8px;
+        border-bottom: 1px solid #e2e8f0;
+        flex-wrap: wrap;
+      }
+      .csqd-title {
+        font-size: 14px;
+        font-weight: 700;
+        color: #0f172a;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .csqd-meta {
+        font-size: 11.5px;
+        color: #475569;
+        background: #f1f5f9;
+        padding: 3px 8px;
+        border-radius: 999px;
+        font-weight: 600;
+      }
+      .csqd-table-wrap {
+        width: 100%;
+        max-height: 360px;
+        overflow: auto;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+      }
+      .csqd-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+      .csqd-table th {
+        position: sticky;
+        top: 0;
+        background: #f8fafc;
+        color: #1e293b;
+        font-weight: 700;
+        text-align: left;
+        padding: 7px 8px;
+        border-bottom: 1px solid #cbd5e1;
+        white-space: nowrap;
+        z-index: 1;
+      }
+      .csqd-table td {
+        padding: 7px 8px;
+        border-bottom: 1px solid #f1f5f9;
+        vertical-align: top;
+        color: #1e293b;
+      }
+      .csqd-table td.csqd-err-content {
+        white-space: pre-line;
+        min-width: 220px;
+        line-height: 1.4;
+      }
+      .csqd-row-highlight td {
+        background: #fef3c7 !important;
+        transition: background-color 0.25s ease;
+      }
+      .csqd-click-btn {
+        border: 0;
+        background: #fee2e2;
+        color: #b91c1c;
+        font-weight: 700;
+        font-size: 12px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        cursor: pointer;
+        line-height: 1.3;
+      }
+      .csqd-click-btn:hover {
+        background: #fca5a5;
+        color: #7f1d1d;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function findLeftTargetContainer() {
+    const subRow = document.querySelector(".hni-left-subrow");
+    if (subRow && subRow.parentElement) {
+      return { parent: subRow.parentElement, insertAfter: subRow };
+    }
+    const leftPane = document.getElementById("leftPane");
+    if (leftPane) {
+      return { parent: leftPane, insertAfter: null };
+    }
+    return null;
+  }
+
+  function ensureCsQualityBox() {
+    injectStyles();
+    const loc = findLeftTargetContainer();
+    if (!loc || !loc.parent) return null;
+
+    let box = document.getElementById(BOX_ID);
+    if (!box) {
+      box = document.createElement("section");
+      box.id = BOX_ID;
+      box.setAttribute("aria-label", "CS Quality Dashboard");
+      box.innerHTML = `
+        <div class="csqd-header">
+          <div class="csqd-title">CS Quality Dashboard</div>
+          <div class="csqd-meta" id="csqdMonthMeta">Tháng ${latestMonth} • 0 lỗi</div>
+        </div>
+        <div class="csqd-table-wrap">
+          <table class="csqd-table">
+            <thead>
+              <tr>
+                <th style="width:46px;text-align:center;">STT</th>
+                <th style="width:74px;">Mã số</th>
+                <th style="width:140px;">Nhân sự</th>
+                <th style="width:120px;">Ticket</th>
+                <th>Nội dung lỗi (Đánh giá)</th>
+              </tr>
+            </thead>
+            <tbody id="csqdTableBody">
+              <tr><td colspan="5" style="text-align:center;color:#64748b;padding:14px;">Đang tải dữ liệu lỗi QC theo tháng...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    if (loc.insertAfter) {
+      if (box.parentElement !== loc.parent || box.previousElementSibling !== loc.insertAfter) {
+        loc.insertAfter.insertAdjacentElement("afterend", box);
+      }
+    } else if (box.parentElement !== loc.parent) {
+      loc.parent.appendChild(box);
+    }
+
+    return box;
+  }
+
+  function scrollToStaffInQualityDashboard(maSo) {
+    const cleanMs = String(maSo || "").trim();
+    if (!cleanMs) return;
+
+    const box = ensureCsQualityBox();
+    if (!box) return;
+
+    const rows = Array.from(box.querySelectorAll("tbody tr[data-ms]"));
+    const targetRow = rows.find((r) => (r.getAttribute("data-ms") || "").trim() === cleanMs);
+
+    rows.forEach((r) => r.classList.remove("csqd-row-highlight"));
+
+    if (targetRow) {
+      targetRow.classList.add("csqd-row-highlight");
+      const wrap = box.querySelector(".csqd-table-wrap");
+      if (wrap) {
+        const topPos = targetRow.offsetTop - 36;
+        wrap.scrollTo({ top: Math.max(0, topPos), behavior: "smooth" });
+      }
+      targetRow.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      setTimeout(() => targetRow.classList.remove("csqd-row-highlight"), 2500);
+    } else {
+      box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }
+
+  function renderQualityTable(items, monthNum) {
+    const box = ensureCsQualityBox();
+    if (!box) return;
+
+    const list = Array.isArray(items) ? items : [];
+    const metaEl = document.getElementById("csqdMonthMeta");
+    const tbody = document.getElementById("csqdTableBody");
+
+    if (metaEl) {
+      metaEl.textContent = `Tháng ${monthNum || latestMonth} • ${list.length} lỗi`;
+    }
+
+    if (!tbody) return;
+
+    if (!list.length) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#64748b;padding:14px;">Không có lỗi QC trong tháng ${monthNum || latestMonth}.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = list.map((item, idx) => {
+      const ms = String(item.maSo || "").trim();
+      return `
+        <tr data-ms="${esc(ms)}">
+          <td style="text-align:center;font-weight:600;">${idx + 1}</td>
+          <td><span class="pill-ms">${esc(ms)}</span></td>
+          <td style="font-weight:600;">${esc(item.nhanSu || "—")}</td>
+          <td>${esc(item.ticket || "—")}</td>
+          <td class="csqd-err-content">${esc(item.noiDungLoi || "")}</td>
+        </tr>
+      `;
+    }).join("");
+  }
+
+  function ensureQcHeaderColumn() {
     const tbody = document.getElementById("shiftTableBody");
     const table = tbody && tbody.closest("table");
     const headerRow = table && table.querySelector("thead tr");
@@ -2571,8 +2799,8 @@
     else headerRow.appendChild(th);
   }
 
-  function applyCountsToRows(countsObj) {
-    ensureHeaderColumn();
+  function applyCountsToShiftTable(countsObj) {
+    ensureQcHeaderColumn();
     const tbody = document.getElementById("shiftTableBody");
     if (!tbody) return;
 
@@ -2592,110 +2820,37 @@
         tr.insertBefore(cell, kpiTd);
       }
 
-      cell.innerHTML = count > 0
-        ? '<span class="pill-ms" style="background:#fee2e2;color:#b91c1c;font-weight:700;">' + count + "</span>"
-        : '<span style="color:#94a3b8;font-weight:600;">0</span>';
+      if (count > 0) {
+        cell.innerHTML = `<button type="button" class="csqd-click-btn" data-jump-ms="${esc(ms)}" title="Bấm để xem chi tiết lỗi tại CS Quality Dashboard">${count}</button>`;
+        const btn = cell.querySelector("button[data-jump-ms]");
+        if (btn && !btn.dataset.bound) {
+          btn.dataset.bound = "1";
+          btn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            scrollToStaffInQualityDashboard(ms);
+          });
+        }
+      } else {
+        cell.innerHTML = `<span style="color:#94a3b8;font-weight:600;">0</span>`;
+      }
     });
   }
 
-  function fetchQcCounts() {
+  function fetchQcData() {
+    ensureCsQualityBox();
+    applyCountsToShiftTable(latestQcCounts);
+    renderQualityTable(latestQcItems, latestMonth);
+
     if (!QC_ERRORS_WEB_APP_URL || !QC_ERRORS_WEB_APP_URL.startsWith("https://script.google.com/")) {
-      applyCountsToRows(latestQcCounts);
       return;
     }
 
-    const cbName = "__qc_err_cb_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
+    const currentMonth = new Date().getMonth() + 1;
+    latestMonth = currentMonth;
+
+    const cbName = "__csqd_cb_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
     const url = new URL(QC_ERRORS_WEB_APP_URL);
-    url.searchParams.set("month", String(new Date().getMonth() + 1));
-    url.searchParams.set("callback", cbName);
-
-    const script = document.createElement("script");
-    window[cbName] = function (res) {
-      cleanup();
-      if (res && res.qcErrorCountsByMonth && res.qcErrorCountsByMonth.counts) {
-        latestQcCounts = res.qcErrorCountsByMonth.counts;
-      }
-      applyCountsToRows(latestQcCounts);
-    };
-    function cleanup() {
-      if (script.parentNode) script.parentNode.removeChild(script);
-      try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
-    }
-    script.src = url.toString();
-    script.async = true;
-    script.onerror = function () {
-      cleanup();
-      applyCountsToRows(latestQcCounts);
-    };
-    document.head.appendChild(script);
-  }
-
-  window.addEventListener("hni:kpi-data", fetchQcCounts);
-  const observer = new MutationObserver(() => applyCountsToRows(latestQcCounts));
-  const tbodyEl = document.getElementById("shiftTableBody");
-  if (tbodyEl) observer.observe(tbodyEl, { childList: true });
-
-  setTimeout(fetchQcCounts, 300);
-})();
-
-// === Chi tiết QC ===
-(function initQcMonthErrorColumn() {
-  const QC_ERRORS_WEB_APP_URL = "https://script.google.com/a/macros/kiotviet.com/s/AKfycbw8pQARUsuk4PNmA2XgNuyR9uVII96DSJLSkXjifWBUhdykqeWNOtbG7FbmaYbvxqEXqA/exec"; // Dán URL Web App của file Data QC vào đây
-  let latestQcCounts = {};
-
-  function ensureHeaderColumn() {
-    const tbody = document.getElementById("shiftTableBody");
-    const table = tbody && tbody.closest("table");
-    const headerRow = table && table.querySelector("thead tr");
-    if (!headerRow || headerRow.querySelector('th[data-qc-err-col="1"]')) return;
-
-    const ths = Array.from(headerRow.children);
-    const kpiTh = ths.find((th) => /^kpi$/i.test((th.textContent || "").trim()));
-    const th = document.createElement("th");
-    th.setAttribute("data-qc-err-col", "1");
-    th.style.textAlign = "center";
-    th.textContent = "QC";
-
-    if (kpiTh) headerRow.insertBefore(th, kpiTh);
-    else headerRow.appendChild(th);
-  }
-
-  function applyCountsToRows(countsObj) {
-    ensureHeaderColumn();
-    const tbody = document.getElementById("shiftTableBody");
-    if (!tbody) return;
-
-    Array.from(tbody.querySelectorAll("tr")).forEach((tr) => {
-      const tds = Array.from(tr.children);
-      if (tds.length < 5) return;
-
-      const ms = (tds[0].textContent || "").trim();
-      const count = Number((countsObj && countsObj[ms]) || 0);
-
-      let cell = tr.querySelector('td[data-qc-err-cell="1"]');
-      if (!cell) {
-        cell = document.createElement("td");
-        cell.setAttribute("data-qc-err-cell", "1");
-        cell.style.textAlign = "center";
-        const kpiTd = tds[tds.length - 1];
-        tr.insertBefore(cell, kpiTd);
-      }
-
-      cell.innerHTML = count > 0
-        ? '<span class="pill-ms" style="background:#fee2e2;color:#b91c1c;font-weight:700;">' + count + "</span>"
-        : '<span style="color:#94a3b8;font-weight:600;">0</span>';
-    });
-  }
-
-  function fetchQcCounts() {
-    if (!QC_ERRORS_WEB_APP_URL || !QC_ERRORS_WEB_APP_URL.startsWith("https://script.google.com/")) {
-      applyCountsToRows(latestQcCounts);
-      return;
-    }
-
-    const cbName = "__qc_err_cb_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
-    const url = new URL(QC_ERRORS_WEB_APP_URL);
-    url.searchParams.set("month", String(new Date().getMonth() + 1));
+    url.searchParams.set("month", String(currentMonth));
     url.searchParams.set("callback", cbName);
 
     let finished = false;
@@ -2704,7 +2859,6 @@
       if (finished) return;
       finished = true;
       cleanup();
-      applyCountsToRows(latestQcCounts);
     }, 15000);
 
     function cleanup() {
@@ -2717,10 +2871,17 @@
       if (finished) return;
       finished = true;
       cleanup();
+
       if (res && res.qcErrorCountsByMonth && res.qcErrorCountsByMonth.counts) {
         latestQcCounts = res.qcErrorCountsByMonth.counts;
       }
-      applyCountsToRows(latestQcCounts);
+      if (res && res.qcErrorRowsByMonth && Array.isArray(res.qcErrorRowsByMonth.items)) {
+        latestQcItems = res.qcErrorRowsByMonth.items;
+        latestMonth = Number(res.qcErrorRowsByMonth.month) || currentMonth;
+      }
+
+      applyCountsToShiftTable(latestQcCounts);
+      renderQualityTable(latestQcItems, latestMonth);
     };
 
     script.src = url.toString();
@@ -2729,21 +2890,24 @@
       if (finished) return;
       finished = true;
       cleanup();
-      applyCountsToRows(latestQcCounts);
+      applyCountsToShiftTable(latestQcCounts);
+      renderQualityTable(latestQcItems, latestMonth);
     };
 
     try {
       document.head.appendChild(script);
     } catch (e) {
       cleanup();
-      applyCountsToRows(latestQcCounts);
     }
   }
 
-  window.addEventListener("hni:kpi-data", fetchQcCounts);
-  const observer = new MutationObserver(() => applyCountsToRows(latestQcCounts));
+  window.addEventListener("hni:kpi-data", fetchQcData);
+  const observer = new MutationObserver(() => {
+    applyCountsToShiftTable(latestQcCounts);
+    ensureCsQualityBox();
+  });
   const tbodyEl = document.getElementById("shiftTableBody");
   if (tbodyEl) observer.observe(tbodyEl, { childList: true });
 
-  setTimeout(fetchQcCounts, 300);
+  setTimeout(fetchQcData, 300);
 })();
