@@ -2554,6 +2554,8 @@
   const QC_ERRORS_WEB_APP_URL = "https://script.google.com/a/macros/kiotviet.com/s/AKfycbw8pQARUsuk4PNmA2XgNuyR9uVII96DSJLSkXjifWBUhdykqeWNOtbG7FbmaYbvxqEXqA/exec";
   const BOX_ID = "csQualityDashboardBox";
   const STYLE_ID = "cs-quality-dashboard-style";
+  // Đổi "center" -> "start" nếu muốn đưa khung lên sát đầu màn hình
+  const SCROLL_ALIGN = "center";
 
   let latestQcCounts = {};
   let latestQcItems = [];
@@ -2581,6 +2583,7 @@
         box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
         box-sizing: border-box;
         width: 100%;
+        scroll-margin-top: 72px;
       }
       .csqd-header {
         display: flex;
@@ -2637,6 +2640,7 @@
         border-bottom: 1px solid #f1f5f9;
         vertical-align: top;
         color: #1e293b;
+        scroll-margin-top: 72px;
       }
       .csqd-table td.csqd-err-content {
         white-space: pre-line;
@@ -2723,6 +2727,37 @@
     return box;
   }
 
+  function findScrollParent(el) {
+    let curr = el ? el.parentElement : null;
+    while (curr && curr !== document.body && curr !== document.documentElement) {
+      const st = window.getComputedStyle(curr);
+      if ((st.overflowY === "auto" || st.overflowY === "scroll") && curr.scrollHeight > curr.clientHeight + 20) {
+        return curr;
+      }
+      curr = curr.parentElement;
+    }
+    return null;
+  }
+
+  function alignElementInViewport(el, alignMode) {
+    if (!el) return;
+    const scroller = findScrollParent(el);
+    if (scroller) {
+      const sRect = scroller.getBoundingClientRect();
+      const eRect = el.getBoundingClientRect();
+      const offsetInScroller = scroller.scrollTop + (eRect.top - sRect.top);
+      let targetTop;
+      if (alignMode === "start") {
+        targetTop = offsetInScroller - 12;
+      } else {
+        targetTop = offsetInScroller - (scroller.clientHeight - eRect.height) / 2;
+      }
+      scroller.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+    } else {
+      el.scrollIntoView({ behavior: "smooth", block: alignMode === "start" ? "start" : "center" });
+    }
+  }
+
   function scrollToStaffInQualityDashboard(maSo) {
     const cleanMs = String(maSo || "").trim();
     if (!cleanMs) return;
@@ -2739,13 +2774,13 @@
       targetRow.classList.add("csqd-row-highlight");
       const wrap = box.querySelector(".csqd-table-wrap");
       if (wrap) {
-        const topPos = targetRow.offsetTop - 36;
-        wrap.scrollTo({ top: Math.max(0, topPos), behavior: "smooth" });
+        const centerInsideWrap = targetRow.offsetTop - (wrap.clientHeight - targetRow.offsetHeight) / 2;
+        wrap.scrollTo({ top: Math.max(0, centerInsideWrap), behavior: "smooth" });
       }
-      targetRow.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      alignElementInViewport(targetRow, SCROLL_ALIGN);
       setTimeout(() => targetRow.classList.remove("csqd-row-highlight"), 2500);
     } else {
-      box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      alignElementInViewport(box, SCROLL_ALIGN);
     }
   }
 
