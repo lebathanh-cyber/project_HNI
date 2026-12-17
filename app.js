@@ -476,68 +476,136 @@
 
   // --- Bộ lọc ngày cho bảng lịch làm ---
   let selectedDay = 0;     // 0 = hôm nay
-  let selectedShift = null; // dữ liệu ca của ngày đã chọn
+  let monthShifts = null;  // ca cả tháng, tải sẵn
   let dayRequestId = 0;
   let dayError = "";
 
-  function getDaySelect() {
-    let select = document.getElementById("shiftDaySelect");
-    if (select) return select;
+  let calInfo = null; // { today, month, year }
+
+  function pad2(n) { return ("0" + n).slice(-2); }
+
+  function injectCalendarStyles() {
+    if (document.getElementById("hniCalStyles")) return;
+    const st = document.createElement("style");
+    st.id = "hniCalStyles";
+    st.textContent =
+      "#shiftDayBtn{margin-left:8px;margin-right:auto;padding:4px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#0f172a;font:600 12px inherit;font-family:inherit;cursor:pointer}" +
+      "#shiftCalendar{position:fixed;z-index:9999;width:300px;box-sizing:border-box;padding:12px;background:#fff;color:#000;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 10px 28px rgba(15,23,42,.18)}" +
+      "#shiftCalendar[hidden]{display:none}" +
+      "#shiftCalendar .cal-title{font-weight:700;font-size:14px;margin:2px 4px 10px}" +
+      "#shiftCalendar .cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center;font-size:13px}" +
+      "#shiftCalendar .cal-grid>*{height:36px;line-height:36px;padding:0}" +
+      "#shiftCalendar button{border:0;border-radius:50%;background:none;color:#000;font:inherit;cursor:pointer}" +
+      "#shiftCalendar button:hover:enabled{background:#e2e8f0}" +
+      "#shiftCalendar button:disabled{color:#a0a8b4;cursor:default}" +
+      "#shiftCalendar button.is-today{box-shadow:inset 0 0 0 1px #2563eb}" +
+      "#shiftCalendar button.is-selected,#shiftCalendar button.is-selected:hover{background:#2563eb;color:#fff}";
+    document.head.appendChild(st);
+  }
+
+  function renderCalendar() {
+    const pop = document.getElementById("shiftCalendar");
+    if (!pop || !calInfo) return;
+    const { today, month, year } = calInfo;
+    const names = ["Một", "Hai", "Ba", "Tư", "Năm", "Sáu", "Bảy", "Tám", "Chín", "Mười", "Mười Một", "Mười Hai"];
+    const lead = (new Date(year, month - 1, 1).getDay() + 6) % 7; // tuần bắt đầu từ Thứ 2
+    const count = new Date(year, month, 0).getDate();
+    let html = '<div class="cal-title">Tháng ' + names[month - 1] + " " + year + '</div><div class="cal-grid">';
+    ["H", "B", "T", "N", "S", "B", "C"].forEach(w => { html += "<strong>" + w + "</strong>"; });
+    for (let i = 0; i < Math.ceil((lead + count) / 7) * 7; i++) {
+      const date = new Date(year, month - 1, i - lead + 1);
+      const d = date.getDate();
+      if (date.getMonth() !== month - 1) {
+        html += '<button type="button" disabled>' + d + "</button>";
+        continue;
+      }
+      const cls = (d === today ? "is-today " : "") + (d === (selectedDay || today) ? "is-selected" : "");
+      html += '<button type="button" class="' + cls + '" data-day="' + d + '">' + d + "</button>";
+    }
+    pop.innerHTML = html + "</div>";
+  }
+
+  function updateDayButton() {
+    const btn = document.getElementById("shiftDayBtn");
+    if (!btn || !calInfo) return;
+    const day = selectedDay || calInfo.today;
+    const weekday = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][new Date(calInfo.year, calInfo.month - 1, day).getDay()];
+    btn.textContent = "📅 " + weekday + ", " + pad2(day) + "/" + pad2(calInfo.month) + (selectedDay ? "" : " (hôm nay)");
+  }
+
+  function getDayButton() {
+    let btn = document.getElementById("shiftDayBtn");
+    if (btn) return btn;
     const anchor = document.querySelector('[data-sheet-nav="summary-schedule"]');
     if (!anchor) return null;
-    select = document.createElement("select");
-    select.id = "shiftDaySelect";
-    select.setAttribute("aria-label", "Chọn ngày xem lịch làm");
-    select.style.cssText = "margin-left:8px;padding:3px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#0f172a;font:600 12px inherit;font-family:inherit;cursor:pointer;";
-    select.addEventListener("change", function () {
-      selectedDay = Number(select.value);
-      selectedShift = null;
-      loadSelectedDay(false);
+    injectCalendarStyles();
+    btn = document.createElement("button");
+    btn.id = "shiftDayBtn";
+    btn.type = "button";
+    anchor.insertAdjacentElement("afterend", btn);
+
+    const pop = document.createElement("div");
+    pop.id = "shiftCalendar";
+    pop.hidden = true;
+    document.body.appendChild(pop);
+
+    btn.addEventListener("click", function () {
+      pop.hidden = !pop.hidden;
+      if (pop.hidden) return;
+      renderCalendar();
+      const rect = btn.getBoundingClientRect();
+      pop.style.top = rect.bottom + 6 + "px";
+      pop.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 308)) + "px";
     });
-    anchor.insertAdjacentElement("afterend", select);
-    return select;
+    pop.addEventListener("click", function (e) {
+      const cell = e.target.closest("button[data-day]");
+      if (!cell) return;
+      const day = Number(cell.dataset.day);
+      selectedDay = day === calInfo.today ? 0 : day;
+      pop.hidden = true;
+      updateDayButton();
+      renderShiftTable(latestDashboardData);
+      if (selectedDay && !getDayShifts()) loadMonthShifts(false);
+    });
+    document.addEventListener("click", function (e) {
+      if (!pop.contains(e.target) && e.target !== btn) pop.hidden = true;
+    });
+    document.addEventListener("keydown", e => { if (e.key === "Escape") pop.hidden = true; });
+    window.addEventListener("scroll", () => { pop.hidden = true; }, true);
+    window.addEventListener("resize", () => { pop.hidden = true; });
+    return btn;
   }
 
   function fillDaySelect(dateLabel) {
-    const select = getDaySelect();
     const parts = String(dateLabel || "").split("/").map(Number);
-    if (!select || parts.length !== 3) return;
-    const today = parts[0], month = parts[1], year = parts[2];
+    if (!getDayButton() || parts.length !== 3) return;
     // Sang tháng mới thì quay về hôm nay
-    if (select.dataset.month && select.dataset.month !== month + "/" + year) {
-      selectedDay = 0;
-      selectedShift = null;
-    }
-    select.dataset.month = month + "/" + year;
-    const weekdays = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
-    let html = "";
-    for (let d = 1; d <= new Date(year, month, 0).getDate(); d++) {
-      html += '<option value="' + (d === today ? 0 : d) + '">' +
-        weekdays[new Date(year, month - 1, d).getDay()] + ", " +
-        ("0" + d).slice(-2) + "/" + ("0" + month).slice(-2) +
-        (d === today ? " (hôm nay)" : "") + "</option>";
-    }
-    select.innerHTML = html;
-    if (selectedDay === today) selectedDay = 0;
-    select.value = String(selectedDay);
+    if (calInfo && (calInfo.month !== parts[1] || calInfo.year !== parts[2])) selectedDay = 0;
+    calInfo = { today: parts[0], month: parts[1], year: parts[2] };
+    if (selectedDay === calInfo.today) selectedDay = 0;
+    updateDayButton();
+    renderCalendar();
   }
 
-  function loadSelectedDay(forceRefresh) {
+  function getDayShifts() {
+    const label = String((latestDashboardData && latestDashboardData.dateLabel) || "").slice(3);
+    if (!monthShifts || monthShifts.monthLabel !== label) return null;
+    return monthShifts.days[selectedDay] || null;
+  }
+
+  function loadMonthShifts(forceRefresh) {
     const requestId = ++dayRequestId;
     dayError = "";
-    renderShiftTable(latestDashboardData);
-    if (!selectedDay) return;
-    callBackendApi("getShiftByDay", { day: selectedDay, forceRefresh: forceRefresh ? "1" : "0" })
+    callBackendApi("getShiftMonth", { forceRefresh: forceRefresh ? "1" : "0" })
       .then(res => {
         if (requestId !== dayRequestId) return;
-        selectedShift = res;
-        renderShiftTable(latestDashboardData);
+        monthShifts = res;
+        if (selectedDay) renderShiftTable(latestDashboardData);
       })
       .catch(err => {
         if (requestId !== dayRequestId) return;
         dayError = err && err.message ? err.message : String(err);
-        selectedShift = null;
-        renderShiftTable(latestDashboardData);
+        if (selectedDay) renderShiftTable(latestDashboardData);
       });
   }
 
@@ -547,15 +615,17 @@
     document.getElementById("shiftCountLabel").textContent = allShiftRows.length + " nhân sự";
 
     const tbody = document.getElementById("shiftTableBody");
-    const waiting = selectedDay && (!selectedShift || selectedShift.day !== selectedDay);
+    const dayShifts = selectedDay ? getDayShifts() : null;
+    const waiting = selectedDay && !dayShifts;
     if (waiting) {
-      const msg = dayError ? "Không tải được lịch: " + dayError : "Đang tải lịch làm...";
+      const msg = dayError ? "Không tải được lịch: " + dayError
+        : (monthShifts ? "Chưa có lịch cho ngày này." : "Đang tải lịch làm...");
       tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px;">' + escapeHtml(msg) + "</td></tr>";
     } else if (!allShiftRows.length) {
       tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px;">Không có dữ liệu ca trực.</td></tr>';
     } else {
       tbody.innerHTML = allShiftRows.map(r => {
-        const badges = ((selectedDay ? selectedShift.shifts[r.ms] : r.shiftItems) || [])
+        const badges = ((selectedDay ? dayShifts[r.ms] : r.shiftItems) || [])
           .map(item => {
             const rawText = String(item && item.text ? item.text : "").trim();
             const upperText = rawText.toUpperCase();
@@ -719,16 +789,35 @@
   }
 
   function loadData(forceRefresh) {
-    if (selectedDay) loadSelectedDay(forceRefresh);
+    loadMonthShifts(forceRefresh);
     document.getElementById("lastSyncText").textContent = "Đang đồng bộ...";
     callBackendApi("getTabData", {
       tabName: "",
       forceRefresh: forceRefresh ? "1" : "0"
     }, 45000)
-      .then(renderDashboard)
+      .then(data => {
+        renderDashboard(data);
+        try { localStorage.setItem("hni_dash_v1", JSON.stringify(data)); } catch (e) {}
+      })
       .catch(err => {
-        showErrorState(err && err.message ? err.message : String(err));
+        // Đã có dữ liệu trên màn hình thì giữ nguyên
+        if (latestDashboardData) {
+          document.getElementById("lastSyncText").textContent = "Lỗi đồng bộ, đang hiện dữ liệu cũ";
+        } else {
+          showErrorState(err && err.message ? err.message : String(err));
+        }
       });
+  }
+
+  // Mở trang: hiện ngay dữ liệu lần trước (cùng ngày) trong lúc chờ đồng bộ
+  function showSavedDashboard() {
+    try {
+      const saved = JSON.parse(localStorage.getItem("hni_dash_v1") || "null");
+      const today = new Date().toLocaleDateString("en-GB", { timeZone: "Asia/Ho_Chi_Minh" });
+      if (!saved || saved.dateLabel !== today || latestDashboardData) return;
+      renderDashboard(saved);
+      document.getElementById("lastSyncText").textContent = "Đang đồng bộ...";
+    } catch (e) {}
   }
 
   function loadMeta() {
@@ -1299,6 +1388,7 @@
   runDedupTool();
   loadMeta();
   loadData(false);
+  setTimeout(showSavedDashboard, 0);
   setupAutoTimer();
 })();
 
