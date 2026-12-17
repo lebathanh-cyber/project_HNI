@@ -474,17 +474,88 @@
   const staffQuickSearchInput = document.getElementById("staffQuickSearchInput");
   const kpiFilterButtons = Array.from(document.querySelectorAll(".kpi-filter-btn"));
 
+  // --- Bộ lọc ngày cho bảng lịch làm ---
+  let selectedDay = 0;     // 0 = hôm nay
+  let selectedShift = null; // dữ liệu ca của ngày đã chọn
+  let dayRequestId = 0;
+  let dayError = "";
+
+  function getDaySelect() {
+    let select = document.getElementById("shiftDaySelect");
+    if (select) return select;
+    const anchor = document.querySelector('[data-sheet-nav="summary-schedule"]');
+    if (!anchor) return null;
+    select = document.createElement("select");
+    select.id = "shiftDaySelect";
+    select.setAttribute("aria-label", "Chọn ngày xem lịch làm");
+    select.style.cssText = "margin-left:8px;padding:3px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#0f172a;font:600 12px inherit;font-family:inherit;cursor:pointer;";
+    select.addEventListener("change", function () {
+      selectedDay = Number(select.value);
+      selectedShift = null;
+      loadSelectedDay(false);
+    });
+    anchor.insertAdjacentElement("afterend", select);
+    return select;
+  }
+
+  function fillDaySelect(dateLabel) {
+    const select = getDaySelect();
+    const parts = String(dateLabel || "").split("/").map(Number);
+    if (!select || parts.length !== 3) return;
+    const today = parts[0], month = parts[1], year = parts[2];
+    // Sang tháng mới thì quay về hôm nay
+    if (select.dataset.month && select.dataset.month !== month + "/" + year) {
+      selectedDay = 0;
+      selectedShift = null;
+    }
+    select.dataset.month = month + "/" + year;
+    const weekdays = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+    let html = "";
+    for (let d = 1; d <= new Date(year, month, 0).getDate(); d++) {
+      html += '<option value="' + (d === today ? 0 : d) + '">' +
+        weekdays[new Date(year, month - 1, d).getDay()] + ", " +
+        ("0" + d).slice(-2) + "/" + ("0" + month).slice(-2) +
+        (d === today ? " (hôm nay)" : "") + "</option>";
+    }
+    select.innerHTML = html;
+    if (selectedDay === today) selectedDay = 0;
+    select.value = String(selectedDay);
+  }
+
+  function loadSelectedDay(forceRefresh) {
+    const requestId = ++dayRequestId;
+    dayError = "";
+    renderShiftTable(latestDashboardData);
+    if (!selectedDay) return;
+    callBackendApi("getShiftByDay", { day: selectedDay, forceRefresh: forceRefresh ? "1" : "0" })
+      .then(res => {
+        if (requestId !== dayRequestId) return;
+        selectedShift = res;
+        renderShiftTable(latestDashboardData);
+      })
+      .catch(err => {
+        if (requestId !== dayRequestId) return;
+        dayError = err && err.message ? err.message : String(err);
+        selectedShift = null;
+        renderShiftTable(latestDashboardData);
+      });
+  }
+
   function renderShiftTable(data) {
     if (!data) return;
     const allShiftRows = Array.isArray(data.shiftRows) ? data.shiftRows : [];
     document.getElementById("shiftCountLabel").textContent = allShiftRows.length + " nhân sự";
 
     const tbody = document.getElementById("shiftTableBody");
-    if (!allShiftRows.length) {
+    const waiting = selectedDay && (!selectedShift || selectedShift.day !== selectedDay);
+    if (waiting) {
+      const msg = dayError ? "Không tải được lịch: " + dayError : "Đang tải lịch làm...";
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px;">' + escapeHtml(msg) + "</td></tr>";
+    } else if (!allShiftRows.length) {
       tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px;">Không có dữ liệu ca trực.</td></tr>';
     } else {
       tbody.innerHTML = allShiftRows.map(r => {
-        const badges = (Array.isArray(r.shiftItems) ? r.shiftItems : [])
+        const badges = ((selectedDay ? selectedShift.shifts[r.ms] : r.shiftItems) || [])
           .map(item => {
             const rawText = String(item && item.text ? item.text : "").trim();
             const upperText = rawText.toUpperCase();
@@ -635,6 +706,7 @@
       "Cập nhật lúc: " + (data.loadedAt || "");
 
     renderVtoAmBlocks(data.extraOverview);
+    fillDaySelect(data.dateLabel);
     renderShiftTable(data);
     applyStaffQuickFilter(data);
     window.dispatchEvent(new Event("hni:kpi-data"));
@@ -647,6 +719,7 @@
   }
 
   function loadData(forceRefresh) {
+    if (selectedDay) loadSelectedDay(forceRefresh);
     document.getElementById("lastSyncText").textContent = "Đang đồng bộ...";
     callBackendApi("getTabData", {
       tabName: "",
