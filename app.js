@@ -2552,7 +2552,7 @@
 // === CS QUALITY DASHBOARD & CLICK SỐ LỖI ĐỂ CUỘN TỚI NHÂN SỰ ===
 (function initCsQualityDashboardWidget() {
   // Đọc trực tiếp từ Google Sheet (cần chia sẻ "Bất kỳ ai có đường liên kết - Người xem")
-  const QC_SHEET_ID = "1gHpj0l0NrOgpAzANSQWKmviPAXAeR2ivpZqoCAEJG3I";
+  const QC_SHEET_ID = "1gHpj0I0NrOgpAzANSQWKmviPAXAeR2ivpZqoCAEJG3I";
   const QC_SHEET_NAME = "Data";
   const BOX_ID = "csQualityDashboardBox";
   const STYLE_ID = "cs-quality-dashboard-style";
@@ -2892,13 +2892,14 @@
     renderQualityTable(latestQcItems, latestMonth);
   }
 
-  // Cột A có thể là ô ngày hoặc chữ "Tháng 12/2026"
-  function parseMonthYear(cell) {
-    if (!cell) return null;
+  // Giống extractMonthNumber_ trong code.gs (cột A là ô ngày hoặc chữ)
+  function parseMonth(cell) {
+    if (!cell || cell.v == null) return null;
     const d = /^Date\((\d+),(\d+)/.exec(String(cell.v));
-    if (d) return { year: Number(d[1]), month: Number(d[2]) + 1 };
-    const t = /(\d{1,2})\s*\/\s*(\d{4})/.exec(String(cell.f || cell.v || ""));
-    return t ? { month: Number(t[1]), year: Number(t[2]) } : null;
+    if (d) return Number(d[2]) + 1;
+    const m = /(?:tháng|t)?\s*(\d{1,2})(?:\s*[\/\-]\s*\d{2,4})?/i.exec(String(cell.v).trim());
+    const n = m ? Number(m[1]) : 0;
+    return n >= 1 && n <= 12 ? n : null;
   }
 
   function fetchQcData() {
@@ -2908,7 +2909,6 @@
 
     const now = new Date();
     const currentMonth = now.getMonth() + 1;
-    const currentYear = now.getFullYear();
     latestMonth = currentMonth;
 
     const cbName = "__csqd_cb_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
@@ -2942,14 +2942,13 @@
       const items = [];
       res.table.rows.forEach(function (row) {
         const c = row.c || [];
-        const my = parseMonthYear(c[0]);
-        if (!my || my.month !== currentMonth || my.year !== currentYear) return;
+        if (parseMonth(c[0]) !== currentMonth) return;
 
         const text = (i) => c[i] && c[i].v != null ? String(c[i].v).trim() : "";
         const ms = text(1);
-        if (!ms) return;
+        if (!ms && !text(3) && !text(6)) return;
 
-        counts[ms] = (counts[ms] || 0) + 1;
+        if (ms) counts[ms] = (counts[ms] || 0) + 1;
         items.push({ maSo: ms, nhanSu: text(3), ticket: text(4), noiDungLoi: text(6) });
       });
 
