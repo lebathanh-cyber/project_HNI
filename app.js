@@ -2637,3 +2637,113 @@
 
   setTimeout(fetchQcCounts, 300);
 })();
+
+// === Chi tiết QC ===
+(function initQcMonthErrorColumn() {
+  const QC_ERRORS_WEB_APP_URL = "https://script.google.com/a/macros/kiotviet.com/s/AKfycbw8pQARUsuk4PNmA2XgNuyR9uVII96DSJLSkXjifWBUhdykqeWNOtbG7FbmaYbvxqEXqA/exec"; // Dán URL Web App của file Data QC vào đây
+  let latestQcCounts = {};
+
+  function ensureHeaderColumn() {
+    const tbody = document.getElementById("shiftTableBody");
+    const table = tbody && tbody.closest("table");
+    const headerRow = table && table.querySelector("thead tr");
+    if (!headerRow || headerRow.querySelector('th[data-qc-err-col="1"]')) return;
+
+    const ths = Array.from(headerRow.children);
+    const kpiTh = ths.find((th) => /^kpi$/i.test((th.textContent || "").trim()));
+    const th = document.createElement("th");
+    th.setAttribute("data-qc-err-col", "1");
+    th.style.textAlign = "center";
+    th.textContent = "QC";
+
+    if (kpiTh) headerRow.insertBefore(th, kpiTh);
+    else headerRow.appendChild(th);
+  }
+
+  function applyCountsToRows(countsObj) {
+    ensureHeaderColumn();
+    const tbody = document.getElementById("shiftTableBody");
+    if (!tbody) return;
+
+    Array.from(tbody.querySelectorAll("tr")).forEach((tr) => {
+      const tds = Array.from(tr.children);
+      if (tds.length < 5) return;
+
+      const ms = (tds[0].textContent || "").trim();
+      const count = Number((countsObj && countsObj[ms]) || 0);
+
+      let cell = tr.querySelector('td[data-qc-err-cell="1"]');
+      if (!cell) {
+        cell = document.createElement("td");
+        cell.setAttribute("data-qc-err-cell", "1");
+        cell.style.textAlign = "center";
+        const kpiTd = tds[tds.length - 1];
+        tr.insertBefore(cell, kpiTd);
+      }
+
+      cell.innerHTML = count > 0
+        ? '<span class="pill-ms" style="background:#fee2e2;color:#b91c1c;font-weight:700;">' + count + "</span>"
+        : '<span style="color:#94a3b8;font-weight:600;">0</span>';
+    });
+  }
+
+  function fetchQcCounts() {
+    if (!QC_ERRORS_WEB_APP_URL || !QC_ERRORS_WEB_APP_URL.startsWith("https://script.google.com/")) {
+      applyCountsToRows(latestQcCounts);
+      return;
+    }
+
+    const cbName = "__qc_err_cb_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
+    const url = new URL(QC_ERRORS_WEB_APP_URL);
+    url.searchParams.set("month", String(new Date().getMonth() + 1));
+    url.searchParams.set("callback", cbName);
+
+    let finished = false;
+    const script = document.createElement("script");
+    const timer = setTimeout(() => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      applyCountsToRows(latestQcCounts);
+    }, 15000);
+
+    function cleanup() {
+      clearTimeout(timer);
+      if (script.parentNode) script.parentNode.removeChild(script);
+      try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
+    }
+
+    window[cbName] = function (res) {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      if (res && res.qcErrorCountsByMonth && res.qcErrorCountsByMonth.counts) {
+        latestQcCounts = res.qcErrorCountsByMonth.counts;
+      }
+      applyCountsToRows(latestQcCounts);
+    };
+
+    script.src = url.toString();
+    script.async = true;
+    script.onerror = function () {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      applyCountsToRows(latestQcCounts);
+    };
+
+    try {
+      document.head.appendChild(script);
+    } catch (e) {
+      cleanup();
+      applyCountsToRows(latestQcCounts);
+    }
+  }
+
+  window.addEventListener("hni:kpi-data", fetchQcCounts);
+  const observer = new MutationObserver(() => applyCountsToRows(latestQcCounts));
+  const tbodyEl = document.getElementById("shiftTableBody");
+  if (tbodyEl) observer.observe(tbodyEl, { childList: true });
+
+  setTimeout(fetchQcCounts, 300);
+})();
