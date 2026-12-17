@@ -2565,7 +2565,7 @@
     const th = document.createElement("th");
     th.setAttribute("data-qc-err-col", "1");
     th.style.textAlign = "center";
-    th.textContent = "SỐ LỖI";
+    th.textContent = "QC";
 
     if (kpiTh) headerRow.insertBefore(th, kpiTh);
     else headerRow.appendChild(th);
