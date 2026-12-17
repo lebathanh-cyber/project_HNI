@@ -2551,9 +2551,7 @@
 
 // === CS QUALITY DASHBOARD & CLICK SỐ LỖI ĐỂ CUỘN TỚI NHÂN SỰ ===
 (function initCsQualityDashboardWidget() {
-  // Đọc trực tiếp từ Google Sheet (cần chia sẻ "Bất kỳ ai có đường liên kết - Người xem")
-  const QC_SHEET_ID = "1gHpj0I0NrOgpAzANSQWKmviPAXAeR2ivpZqoCAEJG3I";
-  const QC_SHEET_NAME = "Data";
+  const QC_ERRORS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbw8pQARUsuk4PNmA2XgNuyR9uVII96DSJLSkXjifWBUhdykqeWNOtbG7FbmaYbvxqEXqA/exec";
   const BOX_ID = "csQualityDashboardBox";
   const STYLE_ID = "cs-quality-dashboard-style";
   // Đổi "center" -> "start" nếu muốn đưa khung lên sát đầu màn hình
@@ -2803,7 +2801,7 @@
 
     if (qcState !== "ok") {
       if (metaEl) metaEl.textContent = `Tháng ${monthNum || latestMonth}`;
-      const msg = qcState === "error" ? "Không tải được dữ liệu QC. Vui lòng kiểm tra quyền chia sẻ Google Sheet." : "Đang tải dữ liệu lỗi QC theo tháng...";
+      const msg = qcState === "error" ? "Không tải được dữ liệu QC. Vui lòng kiểm tra quyền truy cập Web App." : "Đang tải dữ liệu lỗi QC theo tháng...";
       tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#64748b;padding:14px;">${msg}</td></tr>`;
       return;
     }
@@ -2892,77 +2890,75 @@
     renderQualityTable(latestQcItems, latestMonth);
   }
 
-  // Giống extractMonthNumber_ trong code.gs (cột A là ô ngày hoặc chữ)
-  function parseMonth(cell) {
-    if (!cell || cell.v == null) return null;
-    const d = /^Date\((\d+),(\d+)/.exec(String(cell.v));
-    if (d) return Number(d[2]) + 1;
-    const m = /(?:tháng|t)?\s*(\d{1,2})(?:\s*[\/\-]\s*\d{2,4})?/i.exec(String(cell.v).trim());
-    const n = m ? Number(m[1]) : 0;
-    return n >= 1 && n <= 12 ? n : null;
-  }
-
   function fetchQcData() {
     ensureCsQualityBox();
     applyCountsToShiftTable(latestQcCounts);
     renderQualityTable(latestQcItems, latestMonth);
 
-    const now = new Date();
-    const currentMonth = now.getMonth() + 1;
+    if (!QC_ERRORS_WEB_APP_URL || !QC_ERRORS_WEB_APP_URL.startsWith("https://script.google.com/")) {
+      return;
+    }
+
+    const currentMonth = new Date().getMonth() + 1;
     latestMonth = currentMonth;
 
     const cbName = "__csqd_cb_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
-    const url = "https://docs.google.com/spreadsheets/d/" + QC_SHEET_ID +
-      "/gviz/tq?headers=1&sheet=" + encodeURIComponent(QC_SHEET_NAME) +
-      "&tqx=" + encodeURIComponent("out:json;responseHandler:" + cbName);
+    const url = new URL(QC_ERRORS_WEB_APP_URL);
+    url.searchParams.set("month", String(currentMonth));
+    url.searchParams.set("callback", cbName);
 
     let finished = false;
     const script = document.createElement("script");
-    const timer = setTimeout(fail, 45000);
+    const timer = setTimeout(() => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      markQcFailed();
+    }, 45000);
 
     function cleanup() {
-      finished = true;
       clearTimeout(timer);
       if (script.parentNode) script.parentNode.removeChild(script);
       try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
     }
 
-    function fail() {
-      if (finished) return;
-      cleanup();
-      markQcFailed();
-    }
-
     window[cbName] = function (res) {
       if (finished) return;
-      if (!res || res.status === "error" || !res.table) return fail();
+      finished = true;
       cleanup();
 
-      const counts = {};
-      const items = [];
-      res.table.rows.forEach(function (row) {
-        const c = row.c || [];
-        if (parseMonth(c[0]) !== currentMonth) return;
-
-        const text = (i) => c[i] && c[i].v != null ? String(c[i].v).trim() : "";
-        const ms = text(1);
-        if (!ms && !text(3) && !text(6)) return;
-
-        if (ms) counts[ms] = (counts[ms] || 0) + 1;
-        items.push({ maSo: ms, nhanSu: text(3), ticket: text(4), noiDungLoi: text(6) });
-      });
-
+      if (!res || !res.qcErrorCountsByMonth || !res.qcErrorCountsByMonth.counts) {
+        markQcFailed();
+        return;
+      }
       qcState = "ok";
-      latestQcCounts = counts;
-      latestQcItems = items;
+
+      if (res.qcErrorCountsByMonth.counts) {
+        latestQcCounts = res.qcErrorCountsByMonth.counts;
+      }
+      if (res && res.qcErrorRowsByMonth && Array.isArray(res.qcErrorRowsByMonth.items)) {
+        latestQcItems = res.qcErrorRowsByMonth.items;
+        latestMonth = Number(res.qcErrorRowsByMonth.month) || currentMonth;
+      }
+
       applyCountsToShiftTable(latestQcCounts);
       renderQualityTable(latestQcItems, latestMonth);
     };
 
-    script.src = url;
+    script.src = url.toString();
     script.async = true;
-    script.onerror = fail;
-    document.head.appendChild(script);
+    script.onerror = function () {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      markQcFailed();
+    };
+
+    try {
+      document.head.appendChild(script);
+    } catch (e) {
+      cleanup();
+    }
   }
 
   window.addEventListener("hni:kpi-data", fetchQcData);
