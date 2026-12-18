@@ -665,11 +665,28 @@
             '<td style="font-weight:600;">' + escapeHtml(r.name) + "</td>" +
             '<td><span class="pill-level">' + escapeHtml(r.level || "—") + "</span></td>" +
             '<td><div class="shift-list">' + badges + "</div></td>" +
-            '<td><span class="pill-kpi">' + escapeHtml(r.kpi || "—") + "</span></td>" +
+            '<td>' + renderKpiPill(r.kpi) + "</td>" +
           "</tr>"
         );
       }).join("");
     }
+  }
+
+  // Màu cột KPI: < 100% => đỏ #610000, >= 100% => xanh #3E5F44
+  function renderKpiPill(kpiRaw) {
+    const text = String(kpiRaw == null ? "" : kpiRaw).trim();
+    let numStr = text.replace("%", "").trim();
+    if (numStr.indexOf(",") >= 0) numStr = numStr.replace(/\./g, "").replace(",", ".");
+    const num = parseFloat(numStr);
+    if (!text || !/\d/.test(text) || isNaN(num)) {
+      return '<span class="pill-kpi">' + escapeHtml(text || "—") + "</span>";
+    }
+    const bg = num >= 100 ? "#3E5F44" : "#610000";
+    return (
+      '<span class="pill-kpi" style="background:' + bg + ";color:#fff;border-color:" + bg + ';">' +
+      escapeHtml(text) +
+      "</span>"
+    );
   }
 
   function rowMatchesEvalFilter(cells, evalColIdx, filterMode) {
