@@ -547,8 +547,31 @@
       const g = data.groups.find(x => x.id === selectedTeam);
       return g && Array.isArray(g.rows) ? g.rows : [];
     }
-    // Dữ liệu cũ (chưa có groups): chỉ có bảng Tổng đài
-    return selectedTeam === "tongdai" && Array.isArray(data.shiftRows) ? data.shiftRows : [];
+    // Dữ liệu cũ (chưa có groups)
+    if (selectedTeam === "tongdai") return Array.isArray(data.shiftRows) ? data.shiftRows : [];
+    return buildTeamRowsFromKpi(data, /kat/i);
+  }
+
+  // Dự phòng: dựng danh sách từ bảng KPI của team (chưa có ca trực)
+  function buildTeamRowsFromKpi(data, teamRegex) {
+    const sections = Array.isArray(data.kpiSections) ? data.kpiSections : [];
+    const sec = sections.find(x => teamRegex.test(String(x.teamName || "")));
+    if (!sec || !Array.isArray(sec.headers) || !Array.isArray(sec.rows)) return [];
+    const h = sec.headers.map(x => String(x || "").trim().toLowerCase());
+    const iMs = h.findIndex(x => x.includes("mã số") || x === "ms");
+    const iName = h.findIndex(x => x.includes("nhân sự") || x.includes("họ tên"));
+    const iLevel = h.findIndex(x => x === "mức");
+    const iKpi = h.findIndex(x => x.includes("tổng kpi"));
+    if (iMs < 0 || iName < 0) return [];
+    return sec.rows
+      .filter(r => /^\d{3,6}$/.test(String(r[iMs] || "").trim()))
+      .map(r => ({
+        ms: String(r[iMs]).trim(),
+        name: String(r[iName] || "").trim(),
+        level: iLevel >= 0 ? String(r[iLevel] || "").trim() : "—",
+        kpi: iKpi >= 0 ? String(r[iKpi] || "").trim() : "—",
+        shiftItems: []
+      }));
   }
 
   function pad2(n) { return ("0" + n).slice(-2); }
