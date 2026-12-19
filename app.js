@@ -532,6 +532,8 @@
         selectedTeam = btn.dataset.team;
         try { localStorage.setItem("hni_team_v1", selectedTeam); } catch (err) {}
         renderShiftTable(latestDashboardData);
+        renderMemberChart(latestDashboardData);
+        window.dispatchEvent(new Event("hni:team-change"));
       });
     }
     Array.from(box.querySelectorAll("button[data-team]")).forEach(b => {
@@ -539,6 +541,54 @@
       b.classList.toggle("active", on);
       b.setAttribute("aria-pressed", on ? "true" : "false");
     });
+  }
+
+  // Cho CS Quality Dashboard biết tab nào đang chọn
+  window.hniGetTeamMsList = function () {
+    return latestDashboardData ? getTeamRows(latestDashboardData).map(r => String(r.ms || "").trim()) : [];
+  };
+
+  // Biểu đồ 1 chạy theo tab đang chọn
+  function getMemberChartItems(data) {
+    if (selectedTeam === "tongdai") {
+      return (data.extraOverview && data.extraOverview.memberChart) || [];
+    }
+    const sections = Array.isArray(data.kpiSections) ? data.kpiSections : [];
+    const sec = sections.find(x => /kat/i.test(String(x.teamName || "")));
+    if (!sec || !Array.isArray(sec.headers) || !Array.isArray(sec.rows)) return [];
+    const h = sec.headers.map(x => String(x || "").trim().toLowerCase());
+    const iMs = h.findIndex(x => x.includes("mã số") || x === "ms");
+    const iName = h.findIndex(x => x.includes("nhân sự") || x.includes("họ tên"));
+    const iSlcv = h.findIndex(x => x.includes("tỷ lệ slcv"));
+    const iSlkh = h.findIndex(x => x.includes("tỷ lệ slkh"));
+    const iKpi = h.findIndex(x => x.includes("tổng kpi"));
+    const pct = v => {
+      const n = parseFloat(String(v == null ? "" : v).replace("%", "").replace(",", ".").trim());
+      return isNaN(n) ? 0 : n;
+    };
+    return sec.rows
+      .filter(r => iMs >= 0 && /^\d{3,6}$/.test(String(r[iMs] || "").trim()))
+      .map(r => ({
+        label: String((iName >= 0 ? r[iName] : "") || r[iMs] || "").trim(),
+        slcv: iSlcv >= 0 ? pct(r[iSlcv]) : 0,
+        slkh: iSlkh >= 0 ? pct(r[iSlkh]) : 0,
+        totalKpi: iKpi >= 0 ? pct(r[iKpi]) : 0
+      }));
+  }
+
+  function renderMemberChart(data) {
+    if (!data) return;
+    const el = document.getElementById("block1Container");
+    if (!el) return;
+    el.innerHTML = renderBarChartSvg(
+      getMemberChartItems(data),
+      [
+        { key: "slcv", label: "Tỷ lệ SLCV", color: "#2563eb" },
+        { key: "slkh", label: "Tỷ lệ SLKH", color: "#dc2626" },
+        { key: "totalKpi", label: "Tổng KPI", color: "#f59e0b" }
+      ],
+      false
+    );
   }
 
   // Lấy danh sách nhân sự theo tab đang chọn
@@ -903,6 +953,7 @@
     renderVtoAmBlocks(data.extraOverview);
     fillDaySelect(data.dateLabel);
     renderShiftTable(data);
+    renderMemberChart(data);
     applyStaffQuickFilter(data);
     window.dispatchEvent(new Event("hni:kpi-data"));
   }
@@ -3074,11 +3125,21 @@
     }
   }
 
+  // Chỉ giữ lỗi của nhân sự thuộc tab đang chọn (Tổng đài / KAT)
+  function filterItemsByTeam(items) {
+    const getMs = window.hniGetTeamMsList;
+    if (typeof getMs !== "function") return items;
+    const msList = getMs();
+    if (!Array.isArray(msList) || !msList.length) return items;
+    const set = new Set(msList);
+    return items.filter(it => set.has(String(it.maSo || "").trim()));
+  }
+
   function renderQualityTable(items, monthNum) {
     const box = ensureCsQualityBox();
     if (!box) return;
 
-    const list = Array.isArray(items) ? items : [];
+    const list = filterItemsByTeam(Array.isArray(items) ? items : []);
     const metaEl = document.getElementById("csqdMonthMeta");
     const tbody = document.getElementById("csqdTableBody");
 
@@ -3252,6 +3313,9 @@
   }
 
   window.addEventListener("hni:kpi-data", fetchQcData);
+  window.addEventListener("hni:team-change", function () {
+    renderQualityTable(latestQcItems, latestMonth);
+  });
   const observer = new MutationObserver(() => {
     applyCountsToShiftTable(latestQcCounts);
     ensureCsQualityBox();
