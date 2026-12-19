@@ -482,148 +482,6 @@
 
   let calInfo = null; // { today, month, year }
 
-  // --- Tab nhóm cho bảng Tổng hợp: Tổng đài / KAT ---
-  const TEAM_TABS = [
-    { id: "tongdai", label: "Tổng đài" },
-    { id: "kat", label: "KAT" }
-  ];
-  let selectedTeam = "tongdai";
-  try {
-    const savedTeam = localStorage.getItem("hni_team_v1");
-    if (TEAM_TABS.some(t => t.id === savedTeam)) selectedTeam = savedTeam;
-  } catch (e) {}
-
-  function injectTeamTabStyles() {
-    if (document.getElementById("hniTeamTabStyles")) return;
-    const st = document.createElement("style");
-    st.id = "hniTeamTabStyles";
-    st.textContent =
-      "#shiftTeamTabs{display:inline-flex;gap:6px;margin-left:8px;margin-right:auto;vertical-align:middle}" +
-      "#shiftTeamTabs + #shiftDayBtn{margin-left:0}" +
-      "#shiftTeamTabs button{padding:4px 12px;font:600 12px inherit;font-family:inherit;line-height:1.25;color:#1e293b;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;cursor:pointer;white-space:nowrap;box-shadow:0 1px 2px rgba(15,23,42,.05);transition:background-color .15s,color .15s,border-color .15s}" +
-      "#shiftTeamTabs button:hover{border-color:#2563eb;color:#2563eb}" +
-      "#shiftTeamTabs button.active,#shiftTeamTabs button.active:hover{background:#2563eb;border-color:#2563eb;color:#fff}";
-    document.head.appendChild(st);
-  }
-
-  // Đặt 2 nút ngay trước nút chọn ngày (khoảng trống bên phải "Lịch làm")
-  function ensureTeamTabs() {
-    let box = document.getElementById("shiftTeamTabs");
-    if (!box) {
-      const dayBtn = document.getElementById("shiftDayBtn");
-      if (!dayBtn) return; // chưa có nút ngày, lần render sau sẽ gắn
-      injectTeamTabStyles();
-      box = document.createElement("div");
-      box.id = "shiftTeamTabs";
-      box.setAttribute("role", "group");
-      box.setAttribute("aria-label", "Chọn nhóm nhân sự");
-      box.innerHTML = TEAM_TABS.map(t =>
-        '<button type="button" data-team="' + t.id + '">' + escapeHtml(t.label) + "</button>"
-      ).join("");
-      dayBtn.insertAdjacentElement("beforebegin", box);
-
-      // Nút "Lịch làm" bỏ margin-right:auto để 2 nút nằm sát bên cạnh
-      const sheetBtn = document.querySelector('[data-sheet-nav="summary-schedule"]');
-      if (sheetBtn) sheetBtn.style.marginRight = "0";
-
-      box.addEventListener("click", function (e) {
-        const btn = e.target.closest("button[data-team]");
-        if (!btn || btn.dataset.team === selectedTeam) return;
-        selectedTeam = btn.dataset.team;
-        try { localStorage.setItem("hni_team_v1", selectedTeam); } catch (err) {}
-        renderShiftTable(latestDashboardData);
-        renderMemberChart(latestDashboardData);
-        window.dispatchEvent(new Event("hni:team-change"));
-      });
-    }
-    Array.from(box.querySelectorAll("button[data-team]")).forEach(b => {
-      const on = b.dataset.team === selectedTeam;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-pressed", on ? "true" : "false");
-    });
-  }
-
-  // Cho CS Quality Dashboard biết tab nào đang chọn
-  window.hniGetTeamMsList = function () {
-    return latestDashboardData ? getTeamRows(latestDashboardData).map(r => String(r.ms || "").trim()) : [];
-  };
-
-  // Biểu đồ 1 chạy theo tab đang chọn
-  function getMemberChartItems(data) {
-    if (selectedTeam === "tongdai") {
-      return (data.extraOverview && data.extraOverview.memberChart) || [];
-    }
-    const sections = Array.isArray(data.kpiSections) ? data.kpiSections : [];
-    const sec = sections.find(x => /kat/i.test(String(x.teamName || "")));
-    if (!sec || !Array.isArray(sec.headers) || !Array.isArray(sec.rows)) return [];
-    const h = sec.headers.map(x => String(x || "").trim().toLowerCase());
-    const iMs = h.findIndex(x => x.includes("mã số") || x === "ms");
-    const iName = h.findIndex(x => x.includes("nhân sự") || x.includes("họ tên"));
-    const iSlcv = h.findIndex(x => x.includes("tỷ lệ slcv"));
-    const iSlkh = h.findIndex(x => x.includes("tỷ lệ slkh"));
-    const iKpi = h.findIndex(x => x.includes("tổng kpi"));
-    const pct = v => {
-      const n = parseFloat(String(v == null ? "" : v).replace("%", "").replace(",", ".").trim());
-      return isNaN(n) ? 0 : n;
-    };
-    return sec.rows
-      .filter(r => iMs >= 0 && /^\d{3,6}$/.test(String(r[iMs] || "").trim()))
-      .map(r => ({
-        label: String((iName >= 0 ? r[iName] : "") || r[iMs] || "").trim(),
-        slcv: iSlcv >= 0 ? pct(r[iSlcv]) : 0,
-        slkh: iSlkh >= 0 ? pct(r[iSlkh]) : 0,
-        totalKpi: iKpi >= 0 ? pct(r[iKpi]) : 0
-      }));
-  }
-
-  function renderMemberChart(data) {
-    if (!data) return;
-    const el = document.getElementById("block1Container");
-    if (!el) return;
-    el.innerHTML = renderBarChartSvg(
-      getMemberChartItems(data),
-      [
-        { key: "slcv", label: "Tỷ lệ SLCV", color: "#2563eb" },
-        { key: "slkh", label: "Tỷ lệ SLKH", color: "#dc2626" },
-        { key: "totalKpi", label: "Tổng KPI", color: "#f59e0b" }
-      ],
-      false
-    );
-  }
-
-  // Lấy danh sách nhân sự theo tab đang chọn
-  function getTeamRows(data) {
-    if (Array.isArray(data.groups)) {
-      const g = data.groups.find(x => x.id === selectedTeam);
-      return g && Array.isArray(g.rows) ? g.rows : [];
-    }
-    // Dữ liệu cũ (chưa có groups)
-    if (selectedTeam === "tongdai") return Array.isArray(data.shiftRows) ? data.shiftRows : [];
-    return buildTeamRowsFromKpi(data, /kat/i);
-  }
-
-  // Dự phòng: dựng danh sách từ bảng KPI của team (chưa có ca trực)
-  function buildTeamRowsFromKpi(data, teamRegex) {
-    const sections = Array.isArray(data.kpiSections) ? data.kpiSections : [];
-    const sec = sections.find(x => teamRegex.test(String(x.teamName || "")));
-    if (!sec || !Array.isArray(sec.headers) || !Array.isArray(sec.rows)) return [];
-    const h = sec.headers.map(x => String(x || "").trim().toLowerCase());
-    const iMs = h.findIndex(x => x.includes("mã số") || x === "ms");
-    const iName = h.findIndex(x => x.includes("nhân sự") || x.includes("họ tên"));
-    const iLevel = h.findIndex(x => x === "mức");
-    const iKpi = h.findIndex(x => x.includes("tổng kpi"));
-    if (iMs < 0 || iName < 0) return [];
-    return sec.rows
-      .filter(r => /^\d{3,6}$/.test(String(r[iMs] || "").trim()))
-      .map(r => ({
-        ms: String(r[iMs]).trim(),
-        name: String(r[iName] || "").trim(),
-        level: iLevel >= 0 ? String(r[iLevel] || "").trim() : "—",
-        kpi: iKpi >= 0 ? String(r[iKpi] || "").trim() : "—",
-        shiftItems: []
-      }));
-  }
-
   function pad2(n) { return ("0" + n).slice(-2); }
 
   function injectCalendarStyles() {
@@ -766,8 +624,7 @@
 
   function renderShiftTable(data) {
     if (!data) return;
-    ensureTeamTabs();
-    const allShiftRows = getTeamRows(data);
+    const allShiftRows = Array.isArray(data.shiftRows) ? data.shiftRows : [];
     document.getElementById("shiftCountLabel").textContent = allShiftRows.length + " nhân sự";
 
     const tbody = document.getElementById("shiftTableBody");
@@ -778,9 +635,7 @@
         : (monthShifts ? "Chưa có lịch cho ngày này." : "Đang tải lịch làm...");
       tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px;">' + escapeHtml(msg) + "</td></tr>";
     } else if (!allShiftRows.length) {
-      const emptyMsg = !Array.isArray(data.groups) && selectedTeam !== "tongdai"
-        ? "Đang cập nhật dữ liệu nhóm này..." : "Không có dữ liệu ca trực.";
-      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px;">' + escapeHtml(emptyMsg) + "</td></tr>";
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px;">Không có dữ liệu ca trực.</td></tr>';
     } else {
       tbody.innerHTML = allShiftRows.map(r => {
         const badges = ((selectedDay ? dayShifts[r.ms] : r.shiftItems) || [])
@@ -953,7 +808,6 @@
     renderVtoAmBlocks(data.extraOverview);
     fillDaySelect(data.dateLabel);
     renderShiftTable(data);
-    renderMemberChart(data);
     applyStaffQuickFilter(data);
     window.dispatchEvent(new Event("hni:kpi-data"));
   }
@@ -978,8 +832,7 @@
       .catch(err => {
         // Đã có dữ liệu trên màn hình thì giữ nguyên
         if (latestDashboardData) {
-          const errMsg = String(err && err.message ? err.message : err).slice(0, 90);
-          document.getElementById("lastSyncText").textContent = "Lỗi đồng bộ (" + errMsg + "), đang hiện dữ liệu cũ";
+          document.getElementById("lastSyncText").textContent = "Lỗi đồng bộ, đang hiện dữ liệu cũ";
         } else {
           showErrorState(err && err.message ? err.message : String(err));
         }
@@ -3126,21 +2979,11 @@
     }
   }
 
-  // Chỉ giữ lỗi của nhân sự thuộc tab đang chọn (Tổng đài / KAT)
-  function filterItemsByTeam(items) {
-    const getMs = window.hniGetTeamMsList;
-    if (typeof getMs !== "function") return items;
-    const msList = getMs();
-    if (!Array.isArray(msList) || !msList.length) return items;
-    const set = new Set(msList);
-    return items.filter(it => set.has(String(it.maSo || "").trim()));
-  }
-
   function renderQualityTable(items, monthNum) {
     const box = ensureCsQualityBox();
     if (!box) return;
 
-    const list = filterItemsByTeam(Array.isArray(items) ? items : []);
+    const list = Array.isArray(items) ? items : [];
     const metaEl = document.getElementById("csqdMonthMeta");
     const tbody = document.getElementById("csqdTableBody");
 
@@ -3314,9 +3157,6 @@
   }
 
   window.addEventListener("hni:kpi-data", fetchQcData);
-  window.addEventListener("hni:team-change", function () {
-    renderQualityTable(latestQcItems, latestMonth);
-  });
   const observer = new MutationObserver(() => {
     applyCountsToShiftTable(latestQcCounts);
     ensureCsQualityBox();
@@ -3325,84 +3165,4 @@
   if (tbodyEl) observer.observe(tbodyEl, { childList: true });
 
   setTimeout(fetchQcData, 300);
-})();
-
-// === GIAO DIỆN ĐIỆN THOẠI ===
-(function initMobileLayout() {
-  const STYLE_ID = "hni-mobile-layout-style";
-  if (document.getElementById(STYLE_ID)) return;
-  const style = document.createElement("style");
-  style.id = STYLE_ID;
-  style.textContent = `
-    @media (max-width: 768px) {
-      .split-resizer, #resetSplitBtn { display: none !important; }
-
-      /* --- Thanh tiêu đề bảng Tổng hợp: tự xuống dòng, không bóp chữ --- */
-      #leftPane > .card:first-child > .card-header {
-        flex-wrap: wrap !important;
-        gap: 6px 8px !important;
-        align-items: center !important;
-      }
-      #leftPane > .card:first-child > .card-header > span:first-child { white-space: nowrap; }
-      #leftPane .hni-solo-btn--summary { margin: 0 !important; }
-      #shiftTeamTabs { margin: 0 !important; order: 5; }
-      #shiftDayBtn {
-        order: 6;
-        margin: 0 0 0 auto !important;
-        white-space: nowrap !important;
-        font-size: 11.5px !important;
-        padding: 4px 10px !important;
-      }
-      #shiftCountLabel { order: 7; white-space: nowrap; flex-basis: 100%; text-align: right; }
-
-      /* --- Bảng Tổng hợp gọn hơn để thấy đủ cột KPI --- */
-      #shiftTableBody td, #leftPane thead th {
-        padding: 6px 4px !important;
-        font-size: 11.5px !important;
-      }
-      #shiftTableBody td:nth-child(2) { min-width: 78px; }
-      #shiftTableBody .pill-ms,
-      #shiftTableBody .pill-level,
-      #shiftTableBody .pill-kpi { font-size: 10.5px !important; padding: 2px 6px !important; }
-      #shiftTableBody .shift-list { display: flex; flex-wrap: wrap; gap: 3px; }
-      #shiftTableBody .shift-badge { font-size: 10px !important; padding: 1px 5px !important; white-space: nowrap; }
-
-      /* --- Khung KPI: tiêu đề, ô tìm kiếm, nút lọc --- */
-      .kpi-header-bar, .hni-kpi-top-header-row { flex-wrap: wrap !important; gap: 8px !important; }
-      .kpi-header-left, .hni-kpi-top-left { flex: 1 1 100% !important; flex-wrap: wrap !important; gap: 8px !important; }
-      .hni-kpi-top-left input, .staff-search-pill { min-width: 0 !important; max-width: none !important; width: 100% !important; }
-      .hni-kpi-top-right { margin-left: 0 !important; width: 100% !important; justify-content: flex-end !important; flex-wrap: wrap !important; }
-      .hni-solo-btn--kpi { margin: 0 6px 0 0 !important; }
-
-      /* --- Thanh chọn team: vuốt ngang thay vì ép 8 ô vào 1 hàng --- */
-      #hniTeamKpiQuickBar {
-        overflow-x: auto !important;
-        justify-content: flex-start !important;
-        -webkit-overflow-scrolling: touch;
-        padding-bottom: 4px !important;
-      }
-      .hni-team-chip { flex: 0 0 104px !important; min-width: 104px !important; }
-
-      /* --- CS Quality Dashboard: mỗi lỗi là 1 thẻ --- */
-      .csqd-table-wrap { max-height: none !important; overflow: visible !important; border: 0 !important; }
-      .csqd-table, .csqd-table tbody { display: block; width: 100%; }
-      .csqd-table thead { display: none; }
-      .csqd-table tr {
-        display: grid;
-        grid-template-columns: 22px auto 1fr;
-        gap: 4px 8px;
-        align-items: center;
-        padding: 8px 6px;
-        border-bottom: 1px solid #e2e8f0;
-      }
-      .csqd-table td { padding: 0 !important; border: 0 !important; min-width: 0 !important; }
-      .csqd-table td:nth-child(1) { grid-column: 1; }
-      .csqd-table td:nth-child(2) { grid-column: 2; }
-      .csqd-table td:nth-child(3) { grid-column: 3; }
-      .csqd-table td:nth-child(4) { grid-column: 1 / -1; color: #64748b; font-size: 11.5px; }
-      .csqd-table td:nth-child(5) { grid-column: 1 / -1; word-break: break-word; }
-      .csqd-table tr td[colspan] { grid-column: 1 / -1 !important; text-align: center; }
-    }
-  `;
-  document.head.appendChild(style);
 })();
