@@ -978,7 +978,8 @@
       .catch(err => {
         // Đã có dữ liệu trên màn hình thì giữ nguyên
         if (latestDashboardData) {
-          document.getElementById("lastSyncText").textContent = "Lỗi đồng bộ, đang hiện dữ liệu cũ";
+          const errMsg = String(err && err.message ? err.message : err).slice(0, 90);
+          document.getElementById("lastSyncText").textContent = "Lỗi đồng bộ (" + errMsg + "), đang hiện dữ liệu cũ";
         } else {
           showErrorState(err && err.message ? err.message : String(err));
         }
