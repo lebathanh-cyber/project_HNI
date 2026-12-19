@@ -482,6 +482,75 @@
 
   let calInfo = null; // { today, month, year }
 
+  // --- Tab nhóm cho bảng Tổng hợp: Tổng đài / KAT ---
+  const TEAM_TABS = [
+    { id: "tongdai", label: "Tổng đài" },
+    { id: "kat", label: "KAT" }
+  ];
+  let selectedTeam = "tongdai";
+  try {
+    const savedTeam = localStorage.getItem("hni_team_v1");
+    if (TEAM_TABS.some(t => t.id === savedTeam)) selectedTeam = savedTeam;
+  } catch (e) {}
+
+  function injectTeamTabStyles() {
+    if (document.getElementById("hniTeamTabStyles")) return;
+    const st = document.createElement("style");
+    st.id = "hniTeamTabStyles";
+    st.textContent =
+      "#shiftTeamTabs{display:inline-flex;gap:6px;margin-left:8px;margin-right:auto;vertical-align:middle}" +
+      "#shiftTeamTabs + #shiftDayBtn{margin-left:0}" +
+      "#shiftTeamTabs button{padding:4px 12px;font:600 12px inherit;font-family:inherit;line-height:1.25;color:#1e293b;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;cursor:pointer;white-space:nowrap;box-shadow:0 1px 2px rgba(15,23,42,.05);transition:background-color .15s,color .15s,border-color .15s}" +
+      "#shiftTeamTabs button:hover{border-color:#2563eb;color:#2563eb}" +
+      "#shiftTeamTabs button.active,#shiftTeamTabs button.active:hover{background:#2563eb;border-color:#2563eb;color:#fff}";
+    document.head.appendChild(st);
+  }
+
+  // Đặt 2 nút ngay trước nút chọn ngày (khoảng trống bên phải "Lịch làm")
+  function ensureTeamTabs() {
+    let box = document.getElementById("shiftTeamTabs");
+    if (!box) {
+      const dayBtn = document.getElementById("shiftDayBtn");
+      if (!dayBtn) return; // chưa có nút ngày, lần render sau sẽ gắn
+      injectTeamTabStyles();
+      box = document.createElement("div");
+      box.id = "shiftTeamTabs";
+      box.setAttribute("role", "group");
+      box.setAttribute("aria-label", "Chọn nhóm nhân sự");
+      box.innerHTML = TEAM_TABS.map(t =>
+        '<button type="button" data-team="' + t.id + '">' + escapeHtml(t.label) + "</button>"
+      ).join("");
+      dayBtn.insertAdjacentElement("beforebegin", box);
+
+      // Nút "Lịch làm" bỏ margin-right:auto để 2 nút nằm sát bên cạnh
+      const sheetBtn = document.querySelector('[data-sheet-nav="summary-schedule"]');
+      if (sheetBtn) sheetBtn.style.marginRight = "0";
+
+      box.addEventListener("click", function (e) {
+        const btn = e.target.closest("button[data-team]");
+        if (!btn || btn.dataset.team === selectedTeam) return;
+        selectedTeam = btn.dataset.team;
+        try { localStorage.setItem("hni_team_v1", selectedTeam); } catch (err) {}
+        renderShiftTable(latestDashboardData);
+      });
+    }
+    Array.from(box.querySelectorAll("button[data-team]")).forEach(b => {
+      const on = b.dataset.team === selectedTeam;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
+  // Lấy danh sách nhân sự theo tab đang chọn
+  function getTeamRows(data) {
+    if (Array.isArray(data.groups)) {
+      const g = data.groups.find(x => x.id === selectedTeam);
+      return g && Array.isArray(g.rows) ? g.rows : [];
+    }
+    // Dữ liệu cũ (chưa có groups): chỉ có bảng Tổng đài
+    return selectedTeam === "tongdai" && Array.isArray(data.shiftRows) ? data.shiftRows : [];
+  }
+
   function pad2(n) { return ("0" + n).slice(-2); }
 
   function injectCalendarStyles() {
@@ -624,7 +693,8 @@
 
   function renderShiftTable(data) {
     if (!data) return;
-    const allShiftRows = Array.isArray(data.shiftRows) ? data.shiftRows : [];
+    ensureTeamTabs();
+    const allShiftRows = getTeamRows(data);
     document.getElementById("shiftCountLabel").textContent = allShiftRows.length + " nhân sự";
 
     const tbody = document.getElementById("shiftTableBody");
@@ -635,7 +705,9 @@
         : (monthShifts ? "Chưa có lịch cho ngày này." : "Đang tải lịch làm...");
       tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px;">' + escapeHtml(msg) + "</td></tr>";
     } else if (!allShiftRows.length) {
-      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px;">Không có dữ liệu ca trực.</td></tr>';
+      const emptyMsg = !Array.isArray(data.groups) && selectedTeam !== "tongdai"
+        ? "Đang cập nhật dữ liệu nhóm này..." : "Không có dữ liệu ca trực.";
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#64748b;padding:16px;">' + escapeHtml(emptyMsg) + "</td></tr>";
     } else {
       tbody.innerHTML = allShiftRows.map(r => {
         const badges = ((selectedDay ? dayShifts[r.ms] : r.shiftItems) || [])
