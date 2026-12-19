@@ -3325,3 +3325,83 @@
 
   setTimeout(fetchQcData, 300);
 })();
+
+// === GIAO DIỆN ĐIỆN THOẠI ===
+(function initMobileLayout() {
+  const STYLE_ID = "hni-mobile-layout-style";
+  if (document.getElementById(STYLE_ID)) return;
+  const style = document.createElement("style");
+  style.id = STYLE_ID;
+  style.textContent = `
+    @media (max-width: 768px) {
+      .split-resizer, #resetSplitBtn { display: none !important; }
+
+      /* --- Thanh tiêu đề bảng Tổng hợp: tự xuống dòng, không bóp chữ --- */
+      #leftPane > .card:first-child > .card-header {
+        flex-wrap: wrap !important;
+        gap: 6px 8px !important;
+        align-items: center !important;
+      }
+      #leftPane > .card:first-child > .card-header > span:first-child { white-space: nowrap; }
+      #leftPane .hni-solo-btn--summary { margin: 0 !important; }
+      #shiftTeamTabs { margin: 0 !important; order: 5; }
+      #shiftDayBtn {
+        order: 6;
+        margin: 0 0 0 auto !important;
+        white-space: nowrap !important;
+        font-size: 11.5px !important;
+        padding: 4px 10px !important;
+      }
+      #shiftCountLabel { order: 7; white-space: nowrap; flex-basis: 100%; text-align: right; }
+
+      /* --- Bảng Tổng hợp gọn hơn để thấy đủ cột KPI --- */
+      #shiftTableBody td, #leftPane thead th {
+        padding: 6px 4px !important;
+        font-size: 11.5px !important;
+      }
+      #shiftTableBody td:nth-child(2) { min-width: 78px; }
+      #shiftTableBody .pill-ms,
+      #shiftTableBody .pill-level,
+      #shiftTableBody .pill-kpi { font-size: 10.5px !important; padding: 2px 6px !important; }
+      #shiftTableBody .shift-list { display: flex; flex-wrap: wrap; gap: 3px; }
+      #shiftTableBody .shift-badge { font-size: 10px !important; padding: 1px 5px !important; white-space: nowrap; }
+
+      /* --- Khung KPI: tiêu đề, ô tìm kiếm, nút lọc --- */
+      .kpi-header-bar, .hni-kpi-top-header-row { flex-wrap: wrap !important; gap: 8px !important; }
+      .kpi-header-left, .hni-kpi-top-left { flex: 1 1 100% !important; flex-wrap: wrap !important; gap: 8px !important; }
+      .hni-kpi-top-left input, .staff-search-pill { min-width: 0 !important; max-width: none !important; width: 100% !important; }
+      .hni-kpi-top-right { margin-left: 0 !important; width: 100% !important; justify-content: flex-end !important; flex-wrap: wrap !important; }
+      .hni-solo-btn--kpi { margin: 0 6px 0 0 !important; }
+
+      /* --- Thanh chọn team: vuốt ngang thay vì ép 8 ô vào 1 hàng --- */
+      #hniTeamKpiQuickBar {
+        overflow-x: auto !important;
+        justify-content: flex-start !important;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 4px !important;
+      }
+      .hni-team-chip { flex: 0 0 104px !important; min-width: 104px !important; }
+
+      /* --- CS Quality Dashboard: mỗi lỗi là 1 thẻ --- */
+      .csqd-table-wrap { max-height: none !important; overflow: visible !important; border: 0 !important; }
+      .csqd-table, .csqd-table tbody { display: block; width: 100%; }
+      .csqd-table thead { display: none; }
+      .csqd-table tr {
+        display: grid;
+        grid-template-columns: 22px auto 1fr;
+        gap: 4px 8px;
+        align-items: center;
+        padding: 8px 6px;
+        border-bottom: 1px solid #e2e8f0;
+      }
+      .csqd-table td { padding: 0 !important; border: 0 !important; min-width: 0 !important; }
+      .csqd-table td:nth-child(1) { grid-column: 1; }
+      .csqd-table td:nth-child(2) { grid-column: 2; }
+      .csqd-table td:nth-child(3) { grid-column: 3; }
+      .csqd-table td:nth-child(4) { grid-column: 1 / -1; color: #64748b; font-size: 11.5px; }
+      .csqd-table td:nth-child(5) { grid-column: 1 / -1; word-break: break-word; }
+      .csqd-table tr td[colspan] { grid-column: 1 / -1 !important; text-align: center; }
+    }
+  `;
+  document.head.appendChild(style);
+})();
