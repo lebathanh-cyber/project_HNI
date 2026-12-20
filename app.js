@@ -8,6 +8,7 @@
   let currentZoomFactor = 1.0;
   let latestDashboardData = null;
   let activeEvalFilter = "ALL"; // ALL | DAT | KD
+  let activeTeam = "TD"; // TD = Team Thành (tab TĐ) | KAT = Team Linh (tab KAT)
 
   // --- Gọi API Apps Script qua JSONP (tương thích Vercel / trình duyệt) ---
   function callBackendApi(action, params, timeoutMs) {
@@ -409,15 +410,62 @@
     return legendHtml + '<div class="chart-fit-wrap">' + svg + "</div>";
   }
 
-  function renderVtoAmBlocks(overview) {
-    const ov = overview || {};
-    const b2Title = "2. " + (ov.title || "So sánh Team 3 miền");
-    document.getElementById("block2Title").textContent = b2Title;
-    const b2ZoomBtn = document.querySelector('[data-zoom-target="block2Container"]');
-    if (b2ZoomBtn) b2ZoomBtn.setAttribute("data-zoom-title", b2Title);
+  // ===== TAB TEAM: TĐ (Team Thành) / KAT (Team Linh) =====
+  function getTeamRows(data) {
+    const rows = data && Array.isArray(data.shiftRows) ? data.shiftRows : [];
+    return rows.filter(r => (r.team || "TD") === activeTeam);
+  }
 
-    document.getElementById("block1Container").innerHTML = renderBarChartSvg(
-      ov.memberChart || [],
+  // Cho phần CS Quality Dashboard biết đang ở team nào và gồm những mã số nào
+  window.hniTeamInfo = function () {
+    return {
+      team: activeTeam,
+      ready: !!latestDashboardData,
+      ms: new Set(getTeamRows(latestDashboardData).map(r => String(r.ms).trim()))
+    };
+  };
+
+  function parsePctNum(v) {
+    const n = parseFloat(String(v == null ? "" : v).replace("%", "").replace(",", ".").trim());
+    return isNaN(n) ? 0 : n;
+  }
+
+  // Biểu đồ KPI nhân sự của team KAT: lấy từ các bảng KPI (cùng nguồn với bảng Team Linh)
+  function buildTeamMemberChart(data) {
+    const msSet = new Set(getTeamRows(data).map(r => String(r.ms).trim()));
+    const out = [];
+    const seen = new Set();
+    ((data && data.kpiSections) || []).forEach(sec => {
+      const hs = (sec.headers || []).map(normalizeFold);
+      const msIdx = hs.findIndex(h => h.includes("ma so") || h === "ms");
+      const nameIdx = hs.findIndex(h => h.includes("nhan su") || h.includes("ho ten"));
+      const slcvIdx = hs.findIndex(h => h.includes("ty le slcv"));
+      const slkhIdx = hs.findIndex(h => h.includes("ty le slkh"));
+      const totalIdx = hs.findIndex(h => h.includes("tong kpi"));
+      if (msIdx < 0) return;
+      (sec.rows || []).forEach(row => {
+        const ms = String(row[msIdx] || "").trim();
+        if (!msSet.has(ms) || seen.has(ms)) return;
+        seen.add(ms);
+        out.push({
+          label: String((nameIdx >= 0 ? row[nameIdx] : "") || ms).trim(),
+          slcv: slcvIdx >= 0 ? parsePctNum(row[slcvIdx]) : 0,
+          slkh: slkhIdx >= 0 ? parsePctNum(row[slkhIdx]) : 0,
+          totalKpi: totalIdx >= 0 ? parsePctNum(row[totalIdx]) : 0
+        });
+      });
+    });
+    return out;
+  }
+
+  function renderMemberChartBlock(ov) {
+    const el = document.getElementById("block1Container");
+    if (!el) return;
+    const items = activeTeam === "TD"
+      ? ((ov && ov.memberChart) || [])
+      : buildTeamMemberChart(latestDashboardData);
+    el.innerHTML = renderBarChartSvg(
+      items,
       [
         { key: "slcv", label: "Tỷ lệ SLCV", color: "#2563eb" },
         { key: "slkh", label: "Tỷ lệ SLKH", color: "#dc2626" },
@@ -425,6 +473,66 @@
       ],
       false
     );
+  }
+
+  function injectTeamTabStyles() {
+    if (document.getElementById("hniTeamTabStyles")) return;
+    const st = document.createElement("style");
+    st.id = "hniTeamTabStyles";
+    st.textContent =
+      '[data-sheet-nav="summary-schedule"]{margin-right:0 !important}' +
+      "#hniTeamTabs{display:inline-flex;align-items:center;gap:2px;margin-left:8px;margin-right:auto;padding:2px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:10px;flex:0 0 auto}" +
+      "#hniTeamTabs button{border:0;background:transparent;color:#334155;font-size:11.5px;font-weight:700;font-family:inherit;padding:3px 12px;border-radius:8px;cursor:pointer;line-height:1.3}" +
+      "#hniTeamTabs button:hover{background:#e2e8f0}" +
+      "#hniTeamTabs button.is-active,#hniTeamTabs button.is-active:hover{background:#2563eb;color:#fff}";
+    document.head.appendChild(st);
+  }
+
+  function updateTeamTabButtons() {
+    document.querySelectorAll("#hniTeamTabs button").forEach(b => {
+      b.classList.toggle("is-active", b.getAttribute("data-team") === activeTeam);
+    });
+  }
+
+  function switchTeam(team) {
+    if (team === activeTeam) return;
+    activeTeam = team;
+    updateTeamTabButtons();
+    if (latestDashboardData) {
+      renderShiftTable(latestDashboardData);
+      renderMemberChartBlock(latestDashboardData.extraOverview);
+    }
+    window.dispatchEvent(new Event("hni:team-change")); // CS Quality Dashboard đổi theo
+  }
+
+  function mountTeamTabs() {
+    injectTeamTabStyles();
+    if (document.getElementById("hniTeamTabs")) { updateTeamTabButtons(); return; }
+    const anchor = document.querySelector('[data-sheet-nav="summary-schedule"]');
+    if (!anchor) return;
+    const wrap = document.createElement("span");
+    wrap.id = "hniTeamTabs";
+    wrap.setAttribute("role", "tablist");
+    wrap.innerHTML =
+      '<button type="button" data-team="TD" title="Team Thành">TĐ</button>' +
+      '<button type="button" data-team="KAT" title="Team Linh">KAT</button>';
+    wrap.addEventListener("click", function (e) {
+      const b = e.target.closest("button[data-team]");
+      if (b) switchTeam(b.getAttribute("data-team"));
+    });
+    anchor.insertAdjacentElement("afterend", wrap);
+    updateTeamTabButtons();
+  }
+  [300, 1200, 2500].forEach(t => setTimeout(mountTeamTabs, t));
+
+  function renderVtoAmBlocks(overview) {
+    const ov = overview || {};
+    const b2Title = "2. " + (ov.title || "So sánh Team 3 miền");
+    document.getElementById("block2Title").textContent = b2Title;
+    const b2ZoomBtn = document.querySelector('[data-zoom-target="block2Container"]');
+    if (b2ZoomBtn) b2ZoomBtn.setAttribute("data-zoom-title", b2Title);
+
+    renderMemberChartBlock(ov);
 
     const headers = ov.headers || [];
     const rows = ov.rows || [];
@@ -536,7 +644,7 @@
   function getDayButton() {
     let btn = document.getElementById("shiftDayBtn");
     if (btn) return btn;
-    const anchor = document.querySelector('[data-sheet-nav="summary-schedule"]');
+    const anchor = document.getElementById("hniTeamTabs") || document.querySelector('[data-sheet-nav="summary-schedule"]');
     if (!anchor) return null;
     injectCalendarStyles();
     btn = document.createElement("button");
@@ -624,7 +732,7 @@
 
   function renderShiftTable(data) {
     if (!data) return;
-    const allShiftRows = Array.isArray(data.shiftRows) ? data.shiftRows : [];
+    const allShiftRows = getTeamRows(data);
     document.getElementById("shiftCountLabel").textContent = allShiftRows.length + " nhân sự";
 
     const tbody = document.getElementById("shiftTableBody");
@@ -806,6 +914,7 @@
       "Cập nhật lúc: " + (data.loadedAt || "");
 
     renderVtoAmBlocks(data.extraOverview);
+    mountTeamTabs();
     fillDaySelect(data.dateLabel);
     renderShiftTable(data);
     applyStaffQuickFilter(data);
@@ -2983,7 +3092,11 @@
     const box = ensureCsQualityBox();
     if (!box) return;
 
-    const list = Array.isArray(items) ? items : [];
+    let list = Array.isArray(items) ? items : [];
+    const teamInfo = window.hniTeamInfo ? window.hniTeamInfo() : null;
+    if (teamInfo && teamInfo.ready && teamInfo.ms.size) {
+      list = list.filter((it) => teamInfo.ms.has(String(it.maSo || "").trim()));
+    }
     const metaEl = document.getElementById("csqdMonthMeta");
     const tbody = document.getElementById("csqdTableBody");
 
@@ -3157,6 +3270,10 @@
   }
 
   window.addEventListener("hni:kpi-data", fetchQcData);
+  window.addEventListener("hni:team-change", function () {
+    applyCountsToShiftTable(latestQcCounts);
+    renderQualityTable(latestQcItems, latestMonth);
+  });
   const observer = new MutationObserver(() => {
     applyCountsToShiftTable(latestQcCounts);
     ensureCsQualityBox();
