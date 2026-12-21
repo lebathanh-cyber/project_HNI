@@ -2026,27 +2026,662 @@
     document.head.appendChild(st);
   }
 
-  function applyWeatherBackground(code, isDay) {
+
+  // ===== LỊCH ÂM (thuật toán Hồ Ngọc Đức, múi giờ +7) =====
+  // @@LUNAR_BEGIN
+  function lunarJdFromDate(dd, mm, yy) {
+    const a = Math.floor((14 - mm) / 12);
+    const y = yy + 4800 - a;
+    const m = mm + 12 * a - 3;
+    return dd + Math.floor((153 * m + 2) / 5) + 365 * y + Math.floor(y / 4) - Math.floor(y / 100) + Math.floor(y / 400) - 32045;
+  }
+  function lunarNewMoon(k) {
+    const T = k / 1236.85, T2 = T * T, T3 = T2 * T, dr = Math.PI / 180;
+    let Jd1 = 2415020.75933 + 29.53058868 * k + 0.0001178 * T2 - 0.000000155 * T3;
+    Jd1 += 0.00033 * Math.sin((166.56 + 132.87 * T - 0.009173 * T2) * dr);
+    const M = 359.2242 + 29.10535608 * k - 0.0000333 * T2 - 0.00000347 * T3;
+    const Mpr = 306.0253 + 385.81691806 * k + 0.0107306 * T2 + 0.00001236 * T3;
+    const F = 21.2964 + 390.67050646 * k - 0.0016528 * T2 - 0.00000239 * T3;
+    let C1 = (0.1734 - 0.000393 * T) * Math.sin(M * dr) + 0.0021 * Math.sin(2 * dr * M);
+    C1 -= 0.4068 * Math.sin(Mpr * dr) - 0.0161 * Math.sin(dr * 2 * Mpr);
+    C1 -= 0.0004 * Math.sin(dr * 3 * Mpr);
+    C1 += 0.0104 * Math.sin(dr * 2 * F) - 0.0051 * Math.sin(dr * (M + Mpr));
+    C1 -= 0.0074 * Math.sin(dr * (M - Mpr)) - 0.0004 * Math.sin(dr * (2 * F + M));
+    C1 -= 0.0004 * Math.sin(dr * (2 * F - M)) + 0.0006 * Math.sin(dr * (2 * F + Mpr));
+    C1 += 0.0010 * Math.sin(dr * (2 * F - Mpr)) + 0.0005 * Math.sin(dr * (2 * Mpr + M));
+    const deltat = T < -11
+      ? 0.001 + 0.000839 * T + 0.0002261 * T2 - 0.00000845 * T3 - 0.000000081 * T * T3
+      : -0.000278 + 0.000265 * T + 0.000262 * T2;
+    return Jd1 + C1 - deltat;
+  }
+  function lunarSunLongitude(jdn) {
+    const T = (jdn - 2451545.0) / 36525, T2 = T * T, dr = Math.PI / 180;
+    const M = 357.52910 + 35999.05030 * T - 0.0001559 * T2 - 0.00000048 * T * T2;
+    const L0 = 280.46645 + 36000.76983 * T + 0.0003032 * T2;
+    let DL = (1.914600 - 0.004817 * T - 0.000014 * T2) * Math.sin(dr * M);
+    DL += (0.019993 - 0.000101 * T) * Math.sin(dr * 2 * M) + 0.000290 * Math.sin(dr * 3 * M);
+    let L = (L0 + DL) * dr;
+    L -= Math.PI * 2 * Math.floor(L / (Math.PI * 2));
+    return L;
+  }
+  function lunarSunSector(dayNumber, tz) { return Math.floor(lunarSunLongitude(dayNumber - 0.5 - tz / 24.0) / Math.PI * 6); }
+  function lunarNewMoonDay(k, tz) { return Math.floor(lunarNewMoon(k) + 0.5 + tz / 24.0); }
+  function lunarMonth11(yy, tz) {
+    const off = lunarJdFromDate(31, 12, yy) - 2415021;
+    const k = Math.floor(off / 29.530588853);
+    let nm = lunarNewMoonDay(k, tz);
+    if (lunarSunSector(nm, tz) >= 9) nm = lunarNewMoonDay(k - 1, tz);
+    return nm;
+  }
+  function lunarLeapOffset(a11, tz) {
+    const k = Math.floor((a11 - 2415021.076998695) / 29.530588853 + 0.5);
+    let last = 0, i = 1;
+    let arc = lunarSunSector(lunarNewMoonDay(k + i, tz), tz);
+    do {
+      last = arc;
+      i++;
+      arc = lunarSunSector(lunarNewMoonDay(k + i, tz), tz);
+    } while (arc !== last && i < 14);
+    return i - 1;
+  }
+  function solarToLunar(dd, mm, yy) {
+    const tz = 7;
+    const dayNumber = lunarJdFromDate(dd, mm, yy);
+    const k = Math.floor((dayNumber - 2415021.076998695) / 29.530588853);
+    let monthStart = lunarNewMoonDay(k + 1, tz);
+    if (monthStart > dayNumber) monthStart = lunarNewMoonDay(k, tz);
+    let a11 = lunarMonth11(yy, tz);
+    let b11 = a11;
+    let lunarYear;
+    if (a11 >= monthStart) {
+      lunarYear = yy;
+      a11 = lunarMonth11(yy - 1, tz);
+    } else {
+      lunarYear = yy + 1;
+      b11 = lunarMonth11(yy + 1, tz);
+    }
+    const lunarDay = dayNumber - monthStart + 1;
+    const diff = Math.floor((monthStart - a11) / 29);
+    let leap = 0;
+    let lunarMonth = diff + 11;
+    if (b11 - a11 > 365) {
+      const leapDiff = lunarLeapOffset(a11, tz);
+      if (diff >= leapDiff) {
+        lunarMonth = diff + 10;
+        if (diff === leapDiff) leap = 1;
+      }
+    }
+    if (lunarMonth > 12) lunarMonth -= 12;
+    if (lunarMonth >= 11 && diff < 4) lunarYear -= 1;
+    return { day: lunarDay, month: lunarMonth, year: lunarYear, leap: leap };
+  }
+  function lunarYearName(y) {
+    const can = ["Canh", "Tân", "Nhâm", "Quý", "Giáp", "Ất", "Bính", "Đinh", "Mậu", "Kỷ"][y % 10];
+    const chi = ["Thân", "Dậu", "Tuất", "Hợi", "Tý", "Sửu", "Dần", "Mão", "Thìn", "Tỵ", "Ngọ", "Mùi"][y % 12];
+    return can + " " + chi;
+  }
+  // @@LUNAR_END
+
+  // ===== GIAO DIỆN NGÀY LỄ (tự động theo ngày) =====
+  // @@HOLIDAY_BEGIN
+  // day / night: 3 màu gradient nền | topbar: thanh trên cùng | strip: dải chúc mừng | fx: hiệu ứng rơi
+  // Muốn thêm/sửa ngày lễ: thêm 1 mục ở đây và 1 điều kiện trong hniDetectHoliday.
+  const HOLIDAY_THEMES = {
+    noel: {
+      day: ["#fde2e2", "#e2f2e7", "#fff4e8"], night: ["#2b0d12", "#0e2a1b", "#1b1a2e"],
+      topbar: ["#7f1d1d", "#14532d"], strip: ["#b91c1c", "#15803d"],
+      fx: [{ type: "snow", count: 70 }]
+    },
+    newyear: {
+      day: ["#e0e7ff", "#fbe8f6", "#fff4cf"], night: ["#0e1030", "#1e1347", "#2d1860"],
+      topbar: ["#1e1b4b", "#581c87"], strip: ["#7c3aed", "#db2777"],
+      fx: [{ type: "confetti", count: 70, colors: ["#f59e0b", "#ec4899", "#6366f1", "#10b981", "#ef4444"] },
+           { type: "emoji", chars: ["✨", "🎉"], count: 8, size: [14, 20] }]
+    },
+    tet: {
+      day: ["#ffdada", "#fff0c2", "#ffe1e4"], night: ["#380909", "#4a1c0a", "#2e0a16"],
+      topbar: ["#7f1d1d", "#b45309"], strip: ["#dc2626", "#d97706"],
+      fx: [{ type: "emoji", chars: ["🌸", "🌼"], count: 28, size: [14, 22] },
+           { type: "emoji", chars: ["🧧"], count: 6, size: [16, 22] }]
+    },
+    apr30: {
+      day: ["#ffdcdc", "#fff6c9", "#ffe3e3"], night: ["#3a0b0b", "#3b2e08", "#380d0d"],
+      topbar: ["#991b1b", "#a16207"], strip: ["#dc2626", "#ca8a04"],
+      fx: [{ type: "emoji", chars: ["⭐"], count: 18, size: [14, 20] },
+           { type: "confetti", count: 30, colors: ["#dc2626", "#facc15"] }]
+    },
+    may1: {
+      day: ["#ffe1dc", "#ffeccf", "#fff3c8"], night: ["#3b0f0b", "#3d2209", "#3a2e0a"],
+      topbar: ["#b91c1c", "#c2410c"], strip: ["#dc2626", "#ea580c"],
+      fx: [{ type: "confetti", count: 50, colors: ["#dc2626", "#f59e0b", "#ffffff"] },
+           { type: "emoji", chars: ["⭐"], count: 8, size: [14, 20] }]
+    },
+    sep2: {
+      day: ["#ffdada", "#fff8d6", "#ffe0e0"], night: ["#3a0b0b", "#3b3008", "#380d0d"],
+      topbar: ["#991b1b", "#a16207"], strip: ["#dc2626", "#ca8a04"],
+      fx: [{ type: "emoji", chars: ["⭐"], count: 18, size: [14, 20] },
+           { type: "confetti", count: 30, colors: ["#dc2626", "#facc15"] }]
+    },
+    giotohung: {
+      day: ["#fdecc8", "#ffe4d1", "#fff3d6"], night: ["#33220a", "#3b1a0e", "#2e230c"],
+      topbar: ["#92400e", "#9a3412"], strip: ["#b45309", "#c2410c"],
+      fx: [{ type: "confetti", count: 30, colors: ["#f59e0b", "#dc2626"] }]
+    },
+    trungthu: {
+      day: ["#fff0c9", "#ffe0d0", "#fdf4d3"], night: ["#1f1630", "#2e1a2a", "#3a2410"],
+      topbar: ["#7c2d12", "#9a3412"], strip: ["#ea580c", "#ca8a04"],
+      fx: [{ type: "emoji", chars: ["🏮", "⭐", "🌕"], count: 16, size: [14, 22] }]
+    },
+    valentine: {
+      day: ["#ffe0ea", "#ffd9e8", "#fff0f5"], night: ["#34101f", "#431431", "#2b1030"],
+      topbar: ["#9d174d", "#be185d"], strip: ["#db2777", "#e11d48"],
+      fx: [{ type: "emoji", chars: ["❤️", "💖"], count: 22, size: [14, 20] }]
+    },
+    women: {
+      day: ["#fde4f1", "#efe3fb", "#fff0f6"], night: ["#2f1027", "#271446", "#34132e"],
+      topbar: ["#86198f", "#be185d"], strip: ["#c026d3", "#db2777"],
+      fx: [{ type: "emoji", chars: ["🌸", "🌷", "🌹"], count: 22, size: [14, 22] }]
+    }
+  };
+
+  function hniDetectHoliday(date) {
+    const d = date.getDate(), m = date.getMonth() + 1, y = date.getFullYear();
+    const lu = solarToLunar(d, m, y);
+
+    // Tết Nguyên Đán: 25 tháng Chạp -> mùng 8 tháng Giêng
+    if ((lu.month === 12 && lu.day >= 25) || (lu.month === 1 && lu.day <= 8)) {
+      const tetYear = lu.month === 12 ? lu.year + 1 : lu.year;
+      return Object.assign({ id: "tet", text: "🧧 Chúc mừng năm mới " + lunarYearName(tetYear) + "! Vạn sự như ý – An khang thịnh vượng 🧧" }, HOLIDAY_THEMES.tet);
+    }
+    if (m === 12 && d >= 15 && d <= 26) {
+      return Object.assign({ id: "noel", text: "🎄 Merry Christmas! Chúc cả team một mùa Giáng sinh ấm áp và bình an 🎄" }, HOLIDAY_THEMES.noel);
+    }
+    if ((m === 12 && d >= 27) || (m === 1 && d <= 3)) {
+      const ny = m === 12 ? y + 1 : y;
+      return Object.assign({ id: "newyear", text: "🎉 Chúc mừng năm mới " + ny + "! Một năm mới nhiều sức khỏe và thành công 🎉" }, HOLIDAY_THEMES.newyear);
+    }
+    if (m === 4 && d >= 28) {
+      return Object.assign({ id: "apr30", text: "⭐ Mừng ngày Giải phóng miền Nam 30/4 – Thống nhất đất nước ⭐" }, HOLIDAY_THEMES.apr30);
+    }
+    if (m === 5 && d <= 2) {
+      return Object.assign({ id: "may1", text: "⭐ Chúc mừng ngày Quốc tế Lao động 1/5 ⭐" }, HOLIDAY_THEMES.may1);
+    }
+    if ((m === 8 && d >= 31) || (m === 9 && d <= 3)) {
+      return Object.assign({ id: "sep2", text: "⭐ Chào mừng Quốc khánh 2/9 – Độc lập, Tự do ⭐" }, HOLIDAY_THEMES.sep2);
+    }
+    if (lu.month === 3 && lu.day >= 8 && lu.day <= 10) {
+      return Object.assign({ id: "giotohung", text: "🌾 Giỗ Tổ Hùng Vương 10/3 – Uống nước nhớ nguồn 🌾" }, HOLIDAY_THEMES.giotohung);
+    }
+    if (lu.month === 8 && lu.day >= 13 && lu.day <= 15) {
+      return Object.assign({ id: "trungthu", text: "🏮 Chúc cả team Tết Trung thu vui vẻ, đoàn viên 🏮" }, HOLIDAY_THEMES.trungthu);
+    }
+    if (m === 2 && (d === 13 || d === 14)) {
+      return Object.assign({ id: "valentine", text: "💖 Happy Valentine's Day – chúc cả team một ngày ngập tràn yêu thương 💖" }, HOLIDAY_THEMES.valentine);
+    }
+    if (m === 3 && (d === 7 || d === 8)) {
+      return Object.assign({ id: "women83", text: "🌷 Chúc mừng Ngày Quốc tế Phụ nữ 8/3 🌷" }, HOLIDAY_THEMES.women);
+    }
+    if (m === 10 && (d === 19 || d === 20)) {
+      return Object.assign({ id: "women2010", text: "🌹 Chúc mừng Ngày Phụ nữ Việt Nam 20/10 🌹" }, HOLIDAY_THEMES.women);
+    }
+    return null;
+  }
+  // @@HOLIDAY_END
+
+  // ===== HIỆU ỨNG RƠI (tuyết / hoa / confetti) =====
+  const COLD_SNOW_MAX_TEMP = 15; // °C: từ mức này trở xuống thì có tuyết rơi
+  let weatherState = { code: null, isDay: null, temp: null };
+  let weatherGradient = "";
+  const fx = { canvas: null, ctx: null, parts: [], raf: 0, key: "", w: 0, h: 0, dpr: 1 };
+  const FX_REDUCED = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+  function fxRnd(a, b) { return a + Math.random() * (b - a); }
+  function fxPick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+  function fxResize() {
+    if (!fx.canvas) return;
+    fx.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    fx.w = window.innerWidth;
+    fx.h = window.innerHeight;
+    fx.canvas.width = Math.round(fx.w * fx.dpr);
+    fx.canvas.height = Math.round(fx.h * fx.dpr);
+    fx.ctx.setTransform(fx.dpr, 0, 0, fx.dpr, 0, 0);
+  }
+
+  function fxEnsureCanvas() {
+    if (fx.canvas) return;
+    const c = document.createElement("canvas");
+    c.id = "hniFxCanvas";
+    c.style.cssText = "position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:60";
+    document.body.appendChild(c);
+    fx.canvas = c;
+    fx.ctx = c.getContext("2d");
+    fxResize();
+    window.addEventListener("resize", fxResize);
+  }
+
+  function fxBuild(kinds) {
+    const scale = Math.max(0.6, Math.min(1.3, (fx.w * fx.h) / (1600 * 900)));
+    const parts = [];
+    kinds.forEach(k => {
+      const n = Math.round((k.count || 20) * scale);
+      for (let i = 0; i < n; i++) {
+        const p = {
+          type: k.type, x: fxRnd(0, fx.w), y: fxRnd(0, fx.h),
+          phase: fxRnd(0, 6.28), dp: fxRnd(0.01, 0.03), rot: fxRnd(0, 6.28), vr: fxRnd(-0.03, 0.03), vx: 0
+        };
+        if (k.type === "snow") {
+          p.r = fxRnd(1.5, 4); p.vy = fxRnd(0.5, 1.5); p.drift = fxRnd(0.2, 0.7);
+        } else if (k.type === "emoji") {
+          const sz = k.size || [14, 20];
+          p.ch = fxPick(k.chars); p.size = fxRnd(sz[0], sz[1]); p.vy = fxRnd(0.6, 1.5); p.drift = fxRnd(0.3, 0.9); p.vx = fxRnd(-0.1, 0.1);
+        } else {
+          p.color = fxPick(k.colors || ["#f59e0b", "#ef4444"]); p.cw = fxRnd(5, 9); p.ch2 = fxRnd(3, 6); p.vy = fxRnd(0.8, 1.9); p.drift = fxRnd(0.3, 0.8);
+        }
+        parts.push(p);
+      }
+    });
+    fx.parts = parts;
+  }
+
+  function fxFrame() {
+    fx.raf = requestAnimationFrame(fxFrame);
+    const ctx = fx.ctx, w = fx.w, h = fx.h;
+    ctx.clearRect(0, 0, w, h);
+    for (let i = 0; i < fx.parts.length; i++) {
+      const p = fx.parts[i];
+      p.y += p.vy;
+      p.phase += p.dp;
+      p.x += Math.sin(p.phase) * p.drift + p.vx;
+      p.rot += p.vr;
+      if (p.y > h + 30) { p.y = -30; p.x = fxRnd(0, w); }
+      if (p.x > w + 30) p.x = -30; else if (p.x < -30) p.x = w + 30;
+
+      if (p.type === "snow") {
+        ctx.globalAlpha = 0.9;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, 6.2832);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "rgba(110,150,205,0.55)";
+        ctx.stroke();
+      } else if (p.type === "emoji") {
+        ctx.globalAlpha = 0.92;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(Math.sin(p.rot) * 0.5);
+        ctx.font = Math.round(p.size) + 'px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(p.ch, 0, 0);
+        ctx.restore();
+      } else {
+        ctx.globalAlpha = 0.9;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.cw / 2, -p.ch2 / 2, p.cw, p.ch2);
+        ctx.restore();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function fxStop() {
+    if (fx.raf) cancelAnimationFrame(fx.raf);
+    fx.raf = 0;
+    fx.parts = [];
+    if (fx.ctx) fx.ctx.clearRect(0, 0, fx.w, fx.h);
+  }
+
+  function setEffects(kinds) {
+    const key = JSON.stringify(kinds);
+    if (key === fx.key) return;
+    fx.key = key;
+    if (!kinds.length || FX_REDUCED) { fxStop(); return; }
+    fxEnsureCanvas();
+    fxBuild(kinds);
+    if (!fx.raf) fx.raf = requestAnimationFrame(fxFrame);
+  }
+
+  function injectFestiveStyle() {
+    if (document.getElementById("hniFestiveStyle")) return;
+    const st = document.createElement("style");
+    st.id = "hniFestiveStyle";
+    st.textContent =
+      ".topbar{background:var(--hni-topbar,#0f172a) !important}" +
+      "#hniFestiveStrip{padding:5px 14px;text-align:center;font-size:12.5px;font-weight:700;color:#fff;letter-spacing:.2px;text-shadow:0 1px 2px rgba(0,0,0,.28)}";
+    document.head.appendChild(st);
+  }
+
+  function setFestiveStrip(theme) {
+    let el = document.getElementById("hniFestiveStrip");
+    if (!theme) { if (el) el.remove(); return; }
+    if (!el) {
+      const top = document.querySelector(".topbar");
+      if (!top) return;
+      el = document.createElement("div");
+      el.id = "hniFestiveStrip";
+      top.insertAdjacentElement("afterend", el);
+    }
+    el.style.background = "linear-gradient(90deg," + theme.strip[0] + "," + theme.strip[1] + ")";
+    el.textContent = theme.text;
+  }
+
+  function isDayNow() {
+    if (weatherState.isDay !== null && weatherState.isDay !== undefined) return Number(weatherState.isDay) === 1;
+    const hour = new Date().getHours();
+    return hour >= 6 && hour < 18;
+  }
+
+  // Gộp: nền theo thời tiết  <  giao diện ngày lễ (nếu có)  +  hiệu ứng tuyết/hoa/confetti
+  function applyFestiveLayer() {
     try {
-      injectWeatherBgStyle();
-      const hour = new Date().getHours();
-      const day = isDay === undefined || isDay === null ? (hour >= 6 && hour < 18) : Number(isDay) === 1;
-      const pal = WEATHER_BG[weatherGroupFromCode(code)][day ? "day" : "night"];
-      document.documentElement.style.setProperty(
-        "--hni-weather-bg",
-        "linear-gradient(160deg," + pal[0] + " 0%," + pal[1] + " 50%," + pal[2] + " 100%)"
-      );
-      localStorage.setItem(WEATHER_BG_KEY, JSON.stringify({ code: code, ts: Date.now() }));
+      injectFestiveStyle();
+      const root = document.documentElement;
+      const theme = hniDetectHoliday(new Date());
+
+      if (theme) {
+        const pal = isDayNow() ? theme.day : theme.night;
+        root.style.setProperty("--hni-weather-bg", "linear-gradient(160deg," + pal[0] + " 0%," + pal[1] + " 50%," + pal[2] + " 100%)");
+        root.style.setProperty("--hni-topbar", "linear-gradient(90deg," + theme.topbar[0] + "," + theme.topbar[1] + ")");
+      } else {
+        root.style.removeProperty("--hni-topbar");
+        if (weatherGradient) root.style.setProperty("--hni-weather-bg", weatherGradient);
+        else root.style.removeProperty("--hni-weather-bg");
+      }
+      setFestiveStrip(theme);
+
+      const kinds = theme ? theme.fx.slice() : [];
+      const hasSnow = kinds.some(k => k.type === "snow");
+      const snowing = weatherState.code !== null && weatherGroupFromCode(weatherState.code) === "snow";
+      const cold = weatherState.temp !== null && weatherState.temp <= COLD_SNOW_MAX_TEMP;
+      if ((snowing || cold) && !hasSnow) kinds.push({ type: "snow", count: 45 });
+      setEffects(hniFxEnabled ? kinds : []);
+      hniUpdateWeatherScene();
     } catch (e) {}
   }
+
+  function applyWeatherBackground(code, isDay, temp) {
+    try {
+      const t = temp === undefined || temp === null || isNaN(Number(temp)) ? null : Number(temp);
+      weatherState = { code: code, isDay: isDay === undefined ? null : isDay, temp: t };
+      injectWeatherBgStyle();
+      const day = isDayNow();
+      const pal = WEATHER_BG[weatherGroupFromCode(code)][day ? "day" : "night"];
+      weatherGradient = "linear-gradient(160deg," + pal[0] + " 0%," + pal[1] + " 50%," + pal[2] + " 100%)";
+      document.documentElement.style.setProperty("--hni-weather-bg", weatherGradient);
+      localStorage.setItem(WEATHER_BG_KEY, JSON.stringify({ code: code, temp: t, ts: Date.now() }));
+    } catch (e) {}
+    applyFestiveLayer();
+  }
+
+  // ===== NỀN KÍNH TRONG SUỐT + ICON THỜI TIẾT (kiểu iPhone) + NÚT BẬT/TẮT =====
+  const FX_ENABLED_KEY = "hni_bg_fx_enabled_v1";
+  const FX_TOGGLE_PASS = "02112020";
+  let hniFxEnabled = true;
+  try { hniFxEnabled = localStorage.getItem(FX_ENABLED_KEY) !== "0"; } catch (e) {}
+  document.documentElement.classList.toggle("hni-fx-off", !hniFxEnabled);
+
+  (function injectGlassStyle() {
+    if (document.getElementById("hniGlassStyle")) return;
+    const st = document.createElement("style");
+    st.id = "hniGlassStyle";
+    st.textContent = [
+      "html.hni-fx-off{background:#f1f5f9 !important}",
+      /* Thẻ kính trong suốt */
+      "html:not(.hni-fx-off) .hni-glass{background-color:rgba(255,255,255,.26) !important;-webkit-backdrop-filter:blur(10px) saturate(1.25);backdrop-filter:blur(10px) saturate(1.25)}",
+      "html:not(.hni-fx-off)[data-hni-day='0'] .hni-glass{background-color:rgba(255,255,255,.60) !important}",
+      "html:not(.hni-fx-off) .hni-glass .hni-glass{-webkit-backdrop-filter:none;backdrop-filter:none}",
+      "html:not(.hni-fx-off) .hni-glass-cell{background-color:rgba(255,255,255,.18) !important}",
+      "html:not(.hni-fx-off)[data-hni-day='0'] .hni-glass-cell{background-color:rgba(255,255,255,.40) !important}",
+      /* Lớp cảnh thời tiết (nằm sau toàn bộ nội dung) */
+      "#hniWxScene{position:fixed;left:0;top:0;width:100%;height:100%;z-index:-1;pointer-events:none;overflow:hidden}",
+      "html.hni-fx-off #hniWxScene{display:none}",
+      "#hniWxScene .wx-sun,#hniWxScene .wx-moon{position:absolute;top:5vh;right:6vw;width:min(190px,28vw);height:min(190px,28vw)}",
+      "#hniWxScene .wx-sun svg{animation:hniWxSpin 120s linear infinite;filter:drop-shadow(0 0 38px rgba(255,196,40,.75))}",
+      "#hniWxScene .wx-moon svg{filter:drop-shadow(0 0 30px rgba(255,248,210,.6))}",
+      "#hniWxScene .wx-sun svg,#hniWxScene .wx-moon svg{width:100%;height:100%}",
+      "#hniWxScene .wx-cloud{position:absolute;left:0;will-change:transform;animation:hniWxCloud linear infinite}",
+      "#hniWxScene .wx-cloud svg{display:block;width:100%;height:auto}",
+      "#hniWxScene .wx-cloud g{fill:rgba(255,255,255,.92)}",
+      "#hniWxScene[data-tone='grey'] .wx-cloud g{fill:rgba(132,148,170,.88)}",
+      "#hniWxScene[data-tone='dark'] .wx-cloud g{fill:rgba(70,82,104,.92)}",
+      "#hniWxScene[data-tone='night'] .wx-cloud g{fill:rgba(92,108,140,.70)}",
+      "#hniWxScene .wx-star{position:absolute;border-radius:50%;background:#fff;animation:hniWxTwinkle ease-in-out infinite}",
+      "#hniWxScene .wx-drop{position:absolute;top:-60px;width:2px;height:20px;border-radius:2px;background:linear-gradient(to bottom,rgba(255,255,255,0),rgba(255,255,255,.85));animation:hniWxRain linear infinite}",
+      "#hniWxScene .wx-fog{position:absolute;left:-20%;width:140%;height:90px;border-radius:50%;background:radial-gradient(ellipse at center,rgba(255,255,255,.55),rgba(255,255,255,0) 70%);animation:hniWxFog ease-in-out infinite alternate}",
+      "#hniWxScene .wx-flash{position:absolute;inset:0;background:rgba(255,255,255,.6);opacity:0;animation:hniWxFlash 7s infinite}",
+      "@keyframes hniWxSpin{to{transform:rotate(360deg)}}",
+      "@keyframes hniWxCloud{from{transform:translate3d(-45vw,0,0)}to{transform:translate3d(110vw,0,0)}}",
+      "@keyframes hniWxTwinkle{0%,100%{opacity:.2}50%{opacity:1}}",
+      "@keyframes hniWxRain{from{transform:translate3d(0,0,0) rotate(12deg)}to{transform:translate3d(-70px,calc(100vh + 90px),0) rotate(12deg)}}",
+      "@keyframes hniWxFog{from{transform:translateX(-6%)}to{transform:translateX(6%)}}",
+      "@keyframes hniWxFlash{0%,90%,100%{opacity:0}91%{opacity:.85}92%{opacity:.05}93%{opacity:.7}95%{opacity:0}}",
+      "@media (prefers-reduced-motion:reduce){#hniWxScene *{animation:none !important}}",
+      /* Khối bật/tắt trong cửa sổ quản trị */
+      "#hniFxAdminBox{margin-top:14px;padding:12px;border:1px dashed #cbd5e1;border-radius:10px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:#0f172a}",
+      "#hniFxAdminBox .fx-row{display:flex;align-items:center;justify-content:space-between;gap:8px}",
+      "#hniFxAdminBox .fx-state{font-weight:700}",
+      "#hniFxAdminBox input{padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;width:100%;box-sizing:border-box}",
+      "#hniFxAdminBox button{padding:6px 12px;border:0;border-radius:8px;background:#2563eb;color:#fff;font:inherit;font-weight:700;cursor:pointer;white-space:nowrap}",
+      "#hniFxAdminBox .fx-err{color:#dc2626;min-height:14px;font-size:12px}"
+    ].join("\n");
+    document.head.appendChild(st);
+  })();
+
+  // --- Tự động làm các thẻ trắng thành kính trong suốt ---
+  const hniGlassSeen = new WeakSet();
+  const HNI_GLASS_SKIP = { TABLE:1, THEAD:1, TBODY:1, TFOOT:1, TR:1, INPUT:1, BUTTON:1, SELECT:1, TEXTAREA:1, OPTION:1, SPAN:1, A:1, LABEL:1, CANVAS:1, SVG:1, IMG:1, I:1, B:1, STRONG:1, SMALL:1, SCRIPT:1, STYLE:1 };
+  function hniIsLightBg(cs) {
+    const m = String(cs.backgroundColor || "").match(/rgba?\(([^)]+)\)/);
+    if (!m) return false;
+    const p = m[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+    const a = p.length > 3 ? p[3] : 1;
+    return a >= 0.85 && p[0] >= 240 && p[1] >= 240 && p[2] >= 240;
+  }
+  function hniScanGlass() {
+    if (!hniFxEnabled) return;
+    const roots = ["splitWorkspace", "filterWorkspace", "dedupWorkspace"]
+      .map(id => document.getElementById(id)).filter(Boolean);
+    roots.forEach(root => {
+      const all = root.querySelectorAll("*");
+      for (let i = 0; i < all.length; i++) {
+        const el = all[i];
+        if (hniGlassSeen.has(el)) continue;
+        const tag = el.tagName;
+        if (HNI_GLASS_SKIP[tag]) continue;
+        if (!el.offsetParent && getComputedStyle(el).position !== "fixed") continue; // đang ẩn: chưa đánh dấu
+        const isCell = tag === "TD" || tag === "TH";
+        const r = el.getBoundingClientRect();
+        if (!isCell && (r.width < 100 || r.height < 36)) { hniGlassSeen.add(el); continue; }
+        const cs = getComputedStyle(el);
+        hniGlassSeen.add(el);
+        if (cs.position === "sticky") continue; // giữ nguyên để không bị chữ chồng khi cuộn
+        if (!hniIsLightBg(cs)) continue;
+        el.classList.add(isCell ? "hni-glass-cell" : "hni-glass");
+      }
+    });
+  }
+  let hniGlassTimer = 0;
+  function hniScheduleGlass() {
+    if (!hniFxEnabled) return;
+    clearTimeout(hniGlassTimer);
+    hniGlassTimer = setTimeout(hniScanGlass, 350);
+  }
+  try {
+    new MutationObserver(function (muts) {
+      for (let i = 0; i < muts.length; i++) {
+        const t = muts[i].target;
+        if (t && t.id === "hniWxScene") continue;
+        hniScheduleGlass();
+        return;
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  } catch (e) {}
+  window.addEventListener("load", hniScheduleGlass);
+  setTimeout(hniScheduleGlass, 800);
+  setTimeout(hniScheduleGlass, 3000);
+
+  // --- Cảnh thời tiết: mặt trời / trăng sao / mây / mưa / sấm / sương / tuyết ---
+  let hniSceneKey = "";
+  function hniCloudHtml(top, width, dur, delay, opacity) {
+    return '<div class="wx-cloud" style="top:' + top + "%;width:" + width + "px;opacity:" + opacity +
+      ";animation-duration:" + dur + "s;animation-delay:-" + delay + 's">' +
+      '<svg viewBox="0 0 200 110"><g><circle cx="60" cy="68" r="30"/><circle cx="95" cy="48" r="38"/>' +
+      '<circle cx="140" cy="62" r="32"/><rect x="40" y="62" width="130" height="36" rx="18"/></g></svg></div>';
+  }
+  function hniSunHtml() {
+    let rays = "";
+    for (let i = 0; i < 12; i++) rays += '<line x1="100" y1="10" x2="100" y2="34" transform="rotate(' + (i * 30) + ' 100 100)"/>';
+    return '<div class="wx-sun"><svg viewBox="0 0 200 200"><defs><radialGradient id="hniSunG"><stop offset="0" stop-color="#fff8c9"/>' +
+      '<stop offset=".6" stop-color="#ffd43b"/><stop offset="1" stop-color="#ffb300"/></radialGradient></defs>' +
+      '<circle cx="100" cy="100" r="92" fill="rgba(255,214,64,.18)"/>' +
+      '<g stroke="#ffc933" stroke-width="7" stroke-linecap="round">' + rays + "</g>" +
+      '<circle cx="100" cy="100" r="50" fill="url(#hniSunG)"/></svg></div>';
+  }
+  function hniMoonHtml() {
+    return '<div class="wx-moon"><svg viewBox="0 0 120 120"><defs><mask id="hniMoonMask"><rect width="120" height="120" fill="#fff"/>' +
+      '<circle cx="82" cy="44" r="38" fill="#000"/></mask></defs>' +
+      '<circle cx="56" cy="62" r="44" fill="#fdf6d8" mask="url(#hniMoonMask)"/></svg></div>';
+  }
+  function hniStarsHtml(n) {
+    let s = "";
+    for (let i = 0; i < n; i++) {
+      const sz = (1 + Math.random() * 2).toFixed(1);
+      s += '<i class="wx-star" style="left:' + (Math.random() * 100).toFixed(1) + "%;top:" + (Math.random() * 62).toFixed(1) +
+        "%;width:" + sz + "px;height:" + sz + "px;animation-duration:" + (2 + Math.random() * 4).toFixed(1) +
+        "s;animation-delay:-" + (Math.random() * 5).toFixed(1) + 's"></i>';
+    }
+    return s;
+  }
+  function hniRainHtml(n) {
+    let s = "";
+    for (let i = 0; i < n; i++) {
+      s += '<i class="wx-drop" style="left:' + (Math.random() * 115).toFixed(1) + "%;animation-duration:" +
+        (0.7 + Math.random() * 0.7).toFixed(2) + "s;animation-delay:-" + (Math.random() * 1.5).toFixed(2) +
+        "s;opacity:" + (0.35 + Math.random() * 0.55).toFixed(2) + '"></i>';
+    }
+    return s;
+  }
+  function hniFogHtml() {
+    let s = "";
+    for (let i = 0; i < 4; i++) {
+      s += '<div class="wx-fog" style="top:' + (12 + i * 22) + "%;animation-duration:" + (14 + i * 5) + "s;animation-delay:-" + (i * 3) + 's"></div>';
+    }
+    return s;
+  }
+  function hniBuildScene(group, day) {
+    let tone = day ? "white" : "night";
+    let html = "";
+    const clouds = (list) => list.map(c => hniCloudHtml(c[0], c[1], c[2], c[3], c[4])).join("");
+    if (group === "clear") {
+      html = day ? hniSunHtml() : hniMoonHtml() + hniStarsHtml(45);
+    } else if (group === "partly") {
+      html = (day ? hniSunHtml() : hniMoonHtml() + hniStarsHtml(25)) +
+        clouds([[18, 260, 95, 20, .95], [44, 200, 130, 70, .85], [62, 300, 160, 10, .8]]);
+    } else if (group === "cloudy") {
+      tone = day ? "grey" : "night";
+      html = clouds([[6, 300, 110, 15, .95], [24, 240, 140, 80, .9], [42, 340, 170, 40, .9], [60, 260, 125, 100, .85], [76, 320, 150, 5, .8]]);
+    } else if (group === "fog") {
+      tone = day ? "grey" : "night";
+      html = hniFogHtml() + clouds([[10, 280, 150, 30, .7]]);
+    } else if (group === "rain") {
+      tone = day ? "grey" : "night";
+      html = clouds([[4, 320, 120, 20, .95], [18, 260, 150, 90, .9], [32, 360, 180, 50, .85]]) + hniRainHtml(75);
+    } else if (group === "storm") {
+      tone = "dark";
+      html = clouds([[3, 340, 130, 25, .98], [17, 280, 160, 95, .95], [30, 380, 190, 60, .9]]) + hniRainHtml(100) + '<div class="wx-flash"></div>';
+    } else if (group === "snow") {
+      tone = day ? "grey" : "night";
+      html = clouds([[5, 320, 140, 20, .9], [20, 260, 170, 85, .85], [34, 340, 200, 45, .8]]);
+    }
+    return { html: html, tone: tone };
+  }
+  function hniUpdateWeatherScene() {
+    try {
+      const day = isDayNow();
+      document.documentElement.setAttribute("data-hni-day", day ? "1" : "0");
+      let scene = document.getElementById("hniWxScene");
+      if (!hniFxEnabled || weatherState.code === null || weatherState.code === undefined) {
+        if (scene) scene.innerHTML = "";
+        hniSceneKey = "";
+        return;
+      }
+      const group = weatherGroupFromCode(weatherState.code);
+      const key = group + "|" + (day ? "d" : "n");
+      if (key === hniSceneKey && scene && scene.firstChild) return;
+      hniSceneKey = key;
+      if (!scene) {
+        scene = document.createElement("div");
+        scene.id = "hniWxScene";
+        scene.setAttribute("aria-hidden", "true");
+        document.body.insertBefore(scene, document.body.firstChild);
+      }
+      const built = hniBuildScene(group, day);
+      scene.setAttribute("data-tone", built.tone);
+      scene.innerHTML = built.html;
+    } catch (e) {}
+  }
+
+  // --- Nút tắt/bật hiệu ứng (trong cửa sổ Quản trị viên, cần mật khẩu) ---
+  function hniSetFxEnabled(on) {
+    hniFxEnabled = !!on;
+    try { localStorage.setItem(FX_ENABLED_KEY, on ? "1" : "0"); } catch (e) {}
+    document.documentElement.classList.toggle("hni-fx-off", !on);
+    hniSceneKey = "";
+    applyFestiveLayer();
+    if (on) hniScheduleGlass();
+    hniRefreshFxAdminBox();
+  }
+  function hniRefreshFxAdminBox() {
+    const stateEl = document.getElementById("hniFxState");
+    const btn = document.getElementById("hniFxToggleBtn");
+    if (stateEl) stateEl.textContent = hniFxEnabled ? "Đang BẬT" : "Đang TẮT";
+    if (btn) btn.textContent = hniFxEnabled ? "Tắt hiệu ứng" : "Bật hiệu ứng";
+  }
+  function hniMountFxAdminBox() {
+    try {
+      if (document.getElementById("hniFxAdminBox")) return;
+      const anchor = document.getElementById("adminTabsStep") || document.getElementById("adminAuthStep");
+      if (!anchor) return;
+      const box = document.createElement("div");
+      box.id = "hniFxAdminBox";
+      box.innerHTML =
+        '<div class="fx-row"><span>Hiệu ứng nền thời tiết</span><span class="fx-state" id="hniFxState"></span></div>' +
+        '<input type="password" id="hniFxPass" placeholder="Nhập mật khẩu để tắt/bật" autocomplete="off" />' +
+        '<div class="fx-row"><span class="fx-err" id="hniFxErr"></span><button type="button" id="hniFxToggleBtn"></button></div>';
+      anchor.insertAdjacentElement("afterend", box);
+      const passEl = box.querySelector("#hniFxPass");
+      const errEl = box.querySelector("#hniFxErr");
+      const doToggle = function () {
+        if (passEl.value.trim() !== FX_TOGGLE_PASS) {
+          errEl.textContent = "Mật khẩu không đúng.";
+          return;
+        }
+        errEl.textContent = "";
+        passEl.value = "";
+        hniSetFxEnabled(!hniFxEnabled);
+      };
+      box.querySelector("#hniFxToggleBtn").addEventListener("click", doToggle);
+      passEl.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); doToggle(); } });
+      window.addEventListener("hni:admin-reset", function () { passEl.value = ""; errEl.textContent = ""; });
+      hniRefreshFxAdminBox();
+    } catch (e) {}
+  }
+  hniMountFxAdminBox();
 
   // Mở trang: dùng ngay thời tiết lần trước để không bị nháy nền, sau đó cập nhật theo dữ liệu mới
   (function applyCachedWeatherBackground() {
     try {
       const saved = JSON.parse(localStorage.getItem(WEATHER_BG_KEY) || "null");
-      if (saved && saved.code !== undefined) applyWeatherBackground(saved.code, null);
+      if (saved && saved.code !== undefined) applyWeatherBackground(saved.code, null, saved.temp);
     } catch (e) {}
   })();
+  applyFestiveLayer();                              // ngày lễ không cần chờ thời tiết
+  setInterval(applyFestiveLayer, 30 * 60 * 1000);   // qua ngày mới / đổi lễ thì tự cập nhật
 
   function getBrowserCoords() {
     return new Promise((resolve, reject) => {
@@ -2123,7 +2758,7 @@
         fetchCurrentWeather(coords.lat, coords.lon)
       ]);
       renderWeatherPart(placeLabel, weather.temp, weather.condition, false);
-      applyWeatherBackground(weather.code, weather.isDay);
+      applyWeatherBackground(weather.code, weather.isDay, weather.temp);
       return;
     } catch (geoErr) {
       try {
@@ -2133,7 +2768,7 @@
           fetchCurrentWeather(ipInfo.lat, ipInfo.lon)
         ]);
         renderWeatherPart(placeLabel || "Vị trí hiện tại", weather.temp, weather.condition, !forceGps);
-        applyWeatherBackground(weather.code, weather.isDay);
+        applyWeatherBackground(weather.code, weather.isDay, weather.temp);
       } catch (ipErr) {
         renderWeatherPart("Chưa lấy được vị trí", null, "", true);
       }
