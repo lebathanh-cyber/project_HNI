@@ -1982,15 +1982,71 @@
   async function fetchCurrentWeather(lat, lon) {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(
       lat
-    )}&longitude=${encodeURIComponent(lon)}&current=temperature_2m,weather_code&timezone=auto`;
+    )}&longitude=${encodeURIComponent(lon)}&current=temperature_2m,weather_code,is_day&timezone=auto`;
     const res = await fetch(url);
     if (!res.ok) throw new Error("Không tải được thời tiết");
     const json = await res.json();
     const cur = json && json.current ? json.current : {};
     const temp = cur.temperature_2m !== undefined ? Math.round(Number(cur.temperature_2m)) : null;
     const condition = mapWeatherCodeVi(cur.weather_code);
-    return { temp, condition };
+    return { temp, condition, code: cur.weather_code, isDay: cur.is_day };
   }
+
+  // ===== NỀN GRADIENT THEO THỜI TIẾT (ngày / đêm) =====
+  const WEATHER_BG_KEY = "hni_weather_bg_v1";
+  const WEATHER_BG = {
+    clear:   { day: ["#cfe5fb", "#e3f1fd", "#fdf3c8"], night: ["#0b1220", "#15244a", "#1f3163"] },
+    partly:  { day: ["#d6e8f8", "#e8f0f7", "#fbeccb"], night: ["#0e1626", "#1a2744", "#24335a"] },
+    cloudy:  { day: ["#dde4ec", "#c9d3df", "#e7ecf2"], night: ["#111827", "#1d2635", "#283245"] },
+    fog:     { day: ["#e6e8eb", "#d3d7dc", "#eceef0"], night: ["#161b22", "#232a33", "#2d3540"] },
+    rain:    { day: ["#cadbea", "#9db4ca", "#d3e0eb"], night: ["#0d1827", "#182841", "#20324d"] },
+    storm:   { day: ["#8d9cb0", "#5f6f86", "#8190a6"], night: ["#090e18", "#161d2e", "#251f3a"] },
+    snow:    { day: ["#eef4fa", "#dcebf7", "#f7fafc"], night: ["#18233a", "#25344f", "#31425f"] }
+  };
+
+  function weatherGroupFromCode(code) {
+    const c = Number(code);
+    if (c === 0 || c === 1) return "clear";
+    if (c === 2) return "partly";
+    if (c === 3) return "cloudy";
+    if (c === 45 || c === 48) return "fog";
+    if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82)) return "rain";
+    if (c >= 95 && c <= 99) return "storm";
+    if ((c >= 71 && c <= 77) || c === 85 || c === 86) return "snow";
+    return "cloudy";
+  }
+
+  function injectWeatherBgStyle() {
+    if (document.getElementById("hniWeatherBgStyle")) return;
+    const st = document.createElement("style");
+    st.id = "hniWeatherBgStyle";
+    st.textContent =
+      "html{background:var(--hni-weather-bg, #f1f5f9) fixed;min-height:100%}" +
+      "body{background:transparent !important}";
+    document.head.appendChild(st);
+  }
+
+  function applyWeatherBackground(code, isDay) {
+    try {
+      injectWeatherBgStyle();
+      const hour = new Date().getHours();
+      const day = isDay === undefined || isDay === null ? (hour >= 6 && hour < 18) : Number(isDay) === 1;
+      const pal = WEATHER_BG[weatherGroupFromCode(code)][day ? "day" : "night"];
+      document.documentElement.style.setProperty(
+        "--hni-weather-bg",
+        "linear-gradient(160deg," + pal[0] + " 0%," + pal[1] + " 50%," + pal[2] + " 100%)"
+      );
+      localStorage.setItem(WEATHER_BG_KEY, JSON.stringify({ code: code, ts: Date.now() }));
+    } catch (e) {}
+  }
+
+  // Mở trang: dùng ngay thời tiết lần trước để không bị nháy nền, sau đó cập nhật theo dữ liệu mới
+  (function applyCachedWeatherBackground() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(WEATHER_BG_KEY) || "null");
+      if (saved && saved.code !== undefined) applyWeatherBackground(saved.code, null);
+    } catch (e) {}
+  })();
 
   function getBrowserCoords() {
     return new Promise((resolve, reject) => {
@@ -2067,6 +2123,7 @@
         fetchCurrentWeather(coords.lat, coords.lon)
       ]);
       renderWeatherPart(placeLabel, weather.temp, weather.condition, false);
+      applyWeatherBackground(weather.code, weather.isDay);
       return;
     } catch (geoErr) {
       try {
@@ -2076,6 +2133,7 @@
           fetchCurrentWeather(ipInfo.lat, ipInfo.lon)
         ]);
         renderWeatherPart(placeLabel || "Vị trí hiện tại", weather.temp, weather.condition, !forceGps);
+        applyWeatherBackground(weather.code, weather.isDay);
       } catch (ipErr) {
         renderWeatherPart("Chưa lấy được vị trí", null, "", true);
       }
