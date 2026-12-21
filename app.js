@@ -2445,6 +2445,9 @@
       "html:not(.hni-fx-off) .hni-glass,html:not(.hni-fx-off) .hni-glass-cell{background-color:rgba(255,255,255,var(--hni-glass-a)) !important}",
       /* Lớp bên trong để trong suốt, tránh chồng nhiều lớp trắng */
       "html:not(.hni-fx-off) .hni-glass .hni-glass,html:not(.hni-fx-off) .hni-glass .hni-glass-cell,html:not(.hni-fx-off) .hni-glass table,html:not(.hni-fx-off) .hni-glass tbody tr,html:not(.hni-fx-off) .hni-glass tbody td{background-color:transparent !important}",
+      /* Tô sáng dòng đang rê chuột */
+      "html body #splitWorkspace tbody tr:hover > td,html body #filterWorkspace tbody tr:hover > td,html body #dedupWorkspace tbody tr:hover > td{background-color:rgba(255,228,120,.88) !important;color:#0f172a}",
+      "html body #splitWorkspace tbody tr:hover > td:first-child,html body #filterWorkspace tbody tr:hover > td:first-child,html body #dedupWorkspace tbody tr:hover > td:first-child{box-shadow:inset 4px 0 0 #d97706}",
       /* Lớp cảnh thời tiết (nằm sau toàn bộ nội dung) */
       "#hniWxScene{position:fixed;left:0;top:0;width:100%;height:100%;z-index:-1;pointer-events:none;overflow:hidden}",
       "html.hni-fx-off #hniWxScene{display:none}",
