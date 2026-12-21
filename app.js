@@ -4459,9 +4459,49 @@
     });
     window.addEventListener("hni:admin-reset", function () {
       adminPass = "";
+      localUnlocked = false;
       box.classList.remove("is-on");
       say("", "");
     });
+
+    // Mật khẩu riêng 02112020 ở ô "Nhập mật khẩu quản trị" -> mở thẳng phần dán link nhạc
+    const MUSIC_PASS = "02112020";
+    let localUnlocked = false;
+    const passInput = document.getElementById("adminPassInput");
+    const authStep = document.getElementById("adminAuthStep");
+    const errText = document.getElementById("adminErrorText");
+    const actionBtn = document.getElementById("adminActionBtn");
+    function unlockLocal() {
+      localUnlocked = true;
+      adminPass = MUSIC_PASS;
+      if (errText) errText.textContent = "";
+      if (passInput) passInput.value = "";
+      if (authStep) authStep.style.display = "none";
+      if (actionBtn) actionBtn.textContent = "Xong";
+      urlEl.value = currentUrl;
+      say("", "");
+      box.classList.add("is-on");
+      setTimeout(function () { try { urlEl.focus(); } catch (e) {} }, 50);
+    }
+    document.addEventListener("click", function (e) {
+      const hit = e.target && e.target.closest ? e.target.closest("#adminActionBtn") : null;
+      if (!hit) return;
+      if (localUnlocked) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        const c = document.getElementById("closeAdminBtn");
+        if (c) c.click();
+        return;
+      }
+      if (authStep && authStep.style.display !== "none" && passInput && passInput.value.trim() === MUSIC_PASS) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        unlockLocal();
+      }
+    }, true);
+    if (passInput) {
+      passInput.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && passInput.value.trim() === MUSIC_PASS) { e.preventDefault(); unlockLocal(); }
+      });
+    }
   }
   try { mountAdminBox(); } catch (e) {}
 
