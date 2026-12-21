@@ -2381,7 +2381,7 @@
     try {
       injectFestiveStyle();
       const root = document.documentElement;
-      const theme = hniDetectHoliday(new Date());
+      const theme = hniPreviewTheme() || hniDetectHoliday(new Date());
 
       if (theme) {
         const pal = isDayNow() ? theme.day : theme.night;
@@ -2401,6 +2401,7 @@
       if ((snowing || cold) && !hasSnow) kinds.push({ type: "snow", count: 45 });
       setEffects(hniFxEnabled ? kinds : []);
       hniUpdateWeatherScene();
+      hniUpdateHolidayScene(theme);
     } catch (e) {}
   }
 
@@ -2672,6 +2673,282 @@
     } catch (e) {}
   }
   hniMountFxAdminBox();
+
+  // ===== CẢNH NGÀY LỄ: Noel / Tết / 30-4 / 2-9 =====
+  // Ba Đình 2/9: muốn chèn ảnh/tranh minh hoạ của riêng bạn lên lễ đài, điền đường dẫn ảnh vào đây (để trống = lễ đài trống).
+  const HNI_SEP2_IMAGE_URL = "";
+
+  function hniStarPts(cx, cy, R) {
+    const r = R * 0.382, p = [];
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 ? r : R;
+      p.push((cx + rad * Math.cos(a)).toFixed(2) + "," + (cy + rad * Math.sin(a)).toFixed(2));
+    }
+    return p.join(" ");
+  }
+  const HNI_FLAG_URI = (function () {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"><rect width="30" height="20" fill="#da251d"/><polygon points="' +
+      hniStarPts(15, 10, 6) + '" fill="#ffff00"/></svg>';
+    return 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")';
+  })();
+
+  (function injectHolidayStyle() {
+    if (document.getElementById("hniHolidayStyle")) return;
+    const st = document.createElement("style");
+    st.id = "hniHolidayStyle";
+    st.textContent = [
+      "#hniHolidayBack,#hniHolidayFront{position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:hidden}",
+      "#hniHolidayBack{z-index:-1}#hniHolidayFront{z-index:58}",
+      "html.hni-fx-off #hniHolidayBack,html.hni-fx-off #hniHolidayFront{display:none}",
+      /* Cờ phất phới */
+      ".hd-flagwrap{position:absolute}",
+      ".hd-pole{position:absolute;left:0;top:-6px;width:6px;height:calc(var(--w) * 2.3);border-radius:3px;background:linear-gradient(90deg,#8a94a3,#f1f5f9,#6b7686)}",
+      ".hd-pole::before{content:'';position:absolute;left:-1px;top:-6px;width:8px;height:8px;border-radius:50%;background:#facc15}",
+      ".hd-flag{position:absolute;left:6px;top:0;width:var(--w);height:calc(var(--w) * 2 / 3);display:flex;box-shadow:0 6px 14px rgba(0,0,0,.18)}",
+      ".hd-flag .st{flex:1;height:100%;background-image:" + HNI_FLAG_URI + ";background-size:var(--w) calc(var(--w) * 2 / 3);animation:hniFlagWave 1.5s ease-in-out infinite;will-change:transform}",
+      ".hd-flag::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.18),rgba(255,255,255,.12) 20%,rgba(0,0,0,.16) 45%,rgba(255,255,255,.10) 70%,rgba(0,0,0,.18));background-size:200% 100%;animation:hniFlagShade 3s linear infinite}",
+      "@keyframes hniFlagWave{0%,100%{transform:translateY(calc(var(--w) * -.022))}50%{transform:translateY(calc(var(--w) * .022))}}",
+      "@keyframes hniFlagShade{from{background-position:0 0}to{background-position:-200% 0}}",
+      /* Ông già Noel */
+      ".hd-santa{position:absolute;top:11vh;left:0;width:min(460px,64vw);animation:hniSantaFly 38s linear infinite;will-change:transform}",
+      ".hd-santa svg{display:block;width:100%;height:auto;animation:hniBob 2.4s ease-in-out infinite;filter:drop-shadow(0 6px 8px rgba(0,0,0,.25))}",
+      ".hd-santa .rd-leg{animation:hniGallop .5s ease-in-out infinite alternate;transform-box:fill-box;transform-origin:50% 0}",
+      "@keyframes hniSantaFly{0%{transform:translate3d(-520px,30px,0)}22%{transform:translate3d(45vw,-22px,0)}42%{transform:translate3d(calc(100vw + 40px),20px,0)}100%{transform:translate3d(calc(100vw + 40px),20px,0)}}",
+      "@keyframes hniBob{0%,100%{transform:translateY(-5px) rotate(-1deg)}50%{transform:translateY(7px) rotate(1.2deg)}}",
+      "@keyframes hniGallop{from{transform:rotate(-18deg)}to{transform:rotate(18deg)}}",
+      ".hd-sparkle{position:absolute;top:0;width:6px;height:6px;border-radius:50%;background:#fff7c2;box-shadow:0 0 8px 2px rgba(255,235,120,.9);animation:hniSparkle 1.6s ease-in-out infinite}",
+      "@keyframes hniSparkle{0%,100%{opacity:0;transform:scale(.3)}50%{opacity:1;transform:scale(1)}}",
+      /* Hoa đào / hoa mai */
+      ".hd-branch{position:absolute;top:44px;width:min(380px,36vw)}",
+      ".hd-branch.is-right{right:0;transform:scaleX(-1)}",
+      ".hd-branch.is-left{left:0}",
+      ".hd-branch svg{display:block;width:100%;height:auto;transform-origin:0 0;animation:hniSway 6s ease-in-out infinite alternate;filter:drop-shadow(0 4px 6px rgba(80,30,30,.25))}",
+      "@keyframes hniSway{from{transform:rotate(-1.4deg)}to{transform:rotate(1.4deg)}}",
+      /* Bánh chưng chạy */
+      ".hd-bc{position:absolute;bottom:6px;left:0;width:54px;animation:hniRunX linear infinite;will-change:transform}",
+      ".hd-bc svg{display:block;width:100%;height:auto;animation:hniHop .42s ease-in-out infinite;overflow:visible}",
+      ".hd-bc .bc-leg{animation:hniGallop .21s ease-in-out infinite alternate;transform-box:fill-box;transform-origin:50% 0}",
+      ".hd-bc .bc-leg.b{animation-direction:alternate-reverse}",
+      "@keyframes hniRunX{from{transform:translate3d(-90px,0,0)}to{transform:translate3d(calc(100vw + 90px),0,0)}}",
+      "@keyframes hniHop{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}",
+      /* Ba Đình 2/9 */
+      ".hd-glow{position:absolute;left:50%;bottom:0;width:100vw;height:70vh;transform:translateX(-50%);background:radial-gradient(ellipse at 50% 100%,rgba(255,214,102,.65),rgba(255,150,60,.22) 40%,rgba(255,255,255,0) 72%)}",
+      ".hd-badinh{position:absolute;left:0;bottom:0;width:100%;height:40vh}",
+      ".hd-badinh svg{display:block;width:100%;height:100%}",
+      ".hd-fw{position:absolute;width:0;height:0}",
+      ".hd-fw i{position:absolute;left:-2px;top:-2px;width:5px;height:5px;border-radius:50%;background:var(--c);box-shadow:0 0 8px 2px var(--c);opacity:0;animation:hniSpark 4.6s ease-out infinite}",
+      "@keyframes hniSpark{0%{opacity:0;transform:rotate(var(--a)) translateX(0)}4%{opacity:1}52%{opacity:0;transform:rotate(var(--a)) translateX(var(--d))}100%{opacity:0;transform:rotate(var(--a)) translateX(var(--d))}}",
+      "@media (prefers-reduced-motion:reduce){#hniHolidayBack *,#hniHolidayFront *{animation:none !important}.hd-santa{display:none}}"
+    ].join("\n");
+    document.head.appendChild(st);
+  })();
+
+  function hniRand(a, b) { return a + Math.random() * (b - a); }
+
+  // --- Cờ đỏ sao vàng (cột + lá cờ gợn sóng) ---
+  function hniFlagHtml(posCss, wCss, n, mirror) {
+    let s = "";
+    for (let i = 0; i < n; i++) {
+      s += '<i class="st" style="background-position:calc(var(--w) * -' + (i / n).toFixed(4) + ') 0;animation-delay:-' + (i * 0.07).toFixed(2) + 's"></i>';
+    }
+    return '<div class="hd-flagwrap" style="--w:' + wCss + ";" + posCss + (mirror ? ";transform:scaleX(-1)" : "") +
+      '"><div class="hd-pole"></div><div class="hd-flag">' + s + "</div></div>";
+  }
+
+  // --- Ông già Noel cưỡi tuần lộc kéo xe quà ---
+  function hniReindeerDef() {
+    return '<g id="hniRd">' +
+      '<ellipse cx="0" cy="0" rx="27" ry="13" fill="#9a5b2f"/>' +
+      '<ellipse cx="-4" cy="4" rx="18" ry="6" fill="#b87a47" opacity=".7"/>' +
+      '<path d="M18 -6 L32 -22 L40 -16 L26 2 Z" fill="#9a5b2f"/>' +
+      '<ellipse cx="38" cy="-16" rx="11" ry="7.5" transform="rotate(-18 38 -16)" fill="#a8663a"/>' +
+      '<circle cx="36" cy="-19" r="1.8" fill="#1f1308"/>' +
+      '<path d="M32 -24 L29 -41 M29 -41 L22 -46 M29 -41 L34 -50 M38 -24 L42 -40 M42 -40 L49 -44 M42 -40 L43 -50" stroke="#6b3d1b" stroke-width="3" stroke-linecap="round" fill="none"/>' +
+      '<path d="M-26 -3 Q-34 -6 -32 -14" stroke="#9a5b2f" stroke-width="5" stroke-linecap="round" fill="none"/>' +
+      '<g stroke="#6b3d1b" stroke-width="4.5" stroke-linecap="round" fill="none">' +
+      '<path class="rd-leg" d="M-16 10 L-30 30"/><path class="rd-leg" d="M-8 11 L-20 31"/>' +
+      '<path class="rd-leg" d="M16 10 L34 24"/><path class="rd-leg" d="M23 8 L42 18"/></g>' +
+      '<path d="M8 -12 Q22 -18 30 -14" stroke="#c81e1e" stroke-width="3" fill="none"/>' +
+      '</g>';
+  }
+  function hniSantaHtml() {
+    const svg =
+      '<svg viewBox="0 0 560 175"><defs>' + hniReindeerDef() + "</defs>" +
+      '<path d="M96 62 Q230 72 340 92 M170 72 Q250 80 340 96 M244 82 Q290 88 340 98" stroke="#7c2d12" stroke-width="2" fill="none"/>' +
+      '<use href="#hniRd" x="72" y="56"/><circle cx="116" cy="40" r="4.6" fill="#ef4444"/>' +
+      '<use href="#hniRd" x="152" y="68"/><use href="#hniRd" x="232" y="80"/>' +
+      '<path d="M296 98 Q296 134 330 134 L448 134 Q492 134 502 90 L478 90 Q468 114 446 114 L338 114 Q322 114 322 98 Z" fill="#c81e1e"/>' +
+      '<path d="M300 100 Q300 108 322 108" stroke="#fbbf24" stroke-width="3" fill="none"/>' +
+      '<path d="M286 146 L486 146 Q516 146 516 118" stroke="#fbbf24" stroke-width="5" stroke-linecap="round" fill="none"/>' +
+      '<path d="M330 146 L330 134 M440 146 L440 134" stroke="#fbbf24" stroke-width="4"/>' +
+      '<ellipse cx="452" cy="92" rx="26" ry="28" fill="#7c4a1d"/>' +
+      '<rect x="436" y="58" width="16" height="16" fill="#22c55e" transform="rotate(-12 444 66)"/><path d="M444 58 V74 M436 66 H452" stroke="#fde047" stroke-width="2.5" transform="rotate(-12 444 66)"/>' +
+      '<rect x="454" y="50" width="16" height="18" fill="#3b82f6" transform="rotate(10 462 59)"/><path d="M462 50 V68 M454 59 H470" stroke="#fff" stroke-width="2.5" transform="rotate(10 462 59)"/>' +
+      '<rect x="338" y="96" width="20" height="18" fill="#a855f7"/><path d="M348 96 V114 M338 105 H358" stroke="#fde047" stroke-width="2.5"/>' +
+      '<rect x="370" y="64" width="46" height="48" rx="15" fill="#dc2626"/>' +
+      '<rect x="370" y="92" width="46" height="7" fill="#1f2937"/><rect x="386" y="91" width="14" height="9" rx="2" fill="#fbbf24"/>' +
+      '<circle cx="393" cy="52" r="15" fill="#ffd9b8"/>' +
+      '<circle cx="388" cy="50" r="1.8" fill="#1f2937"/><circle cx="398" cy="50" r="1.8" fill="#1f2937"/>' +
+      '<circle cx="393" cy="55" r="2.6" fill="#f0a98a"/>' +
+      '<path d="M379 55 Q393 86 407 55 Q393 64 379 55 Z" fill="#fff"/>' +
+      '<path d="M377 46 Q388 8 414 36 L414 46 Z" fill="#dc2626"/>' +
+      '<rect x="375" y="42" width="42" height="8" rx="4" fill="#fff"/><circle cx="415" cy="34" r="5.5" fill="#fff"/>' +
+      '<path d="M372 78 Q340 82 326 96" stroke="#dc2626" stroke-width="9" stroke-linecap="round" fill="none"/><circle cx="324" cy="97" r="5" fill="#fff"/>' +
+      "</svg>";
+    let sp = "";
+    for (let i = 0; i < 9; i++) {
+      sp += '<i class="hd-sparkle" style="left:' + hniRand(-4, 22).toFixed(0) + "%;top:" + hniRand(10, 90).toFixed(0) + "%;animation-delay:-" + hniRand(0, 1.6).toFixed(2) + 's"></i>';
+    }
+    return '<div class="hd-santa">' + svg + sp + "</div>";
+  }
+
+  // --- Cành hoa đào / hoa mai ---
+  function hniFlowerSvg(cx, cy, r, petal, center) {
+    let s = "";
+    for (let i = 0; i < 5; i++) {
+      const a = -Math.PI / 2 + i * 2 * Math.PI / 5;
+      s += '<circle cx="' + (cx + r * 0.95 * Math.cos(a)).toFixed(1) + '" cy="' + (cy + r * 0.95 * Math.sin(a)).toFixed(1) + '" r="' + r.toFixed(1) + '" fill="' + petal + '"/>';
+    }
+    s += '<circle cx="' + cx + '" cy="' + cy + '" r="' + (r * 0.55).toFixed(1) + '" fill="' + center + '"/>';
+    return s;
+  }
+  function hniBranchHtml(side, petal, center) {
+    const pts = [[160,14,9],[130,17,8],[100,28,9],[228,80,9],[196,66,8],[166,72,9],[100,230,9],[126,200,8],[140,160,9],
+      [300,160,9],[270,152,8],[250,158,9],[300,205,10],[262,200,8],[225,185,9],[150,120,10],[104,70,9],[70,48,9],[192,112,8],[205,148,7],[60,30,7],[120,100,7]];
+    let flowers = "";
+    pts.forEach(p => { flowers += hniFlowerSvg(p[0], p[1], p[2] * 0.95, petal, center); });
+    const buds = [[180,30],[240,96],[116,214],[285,176],[145,140],[90,52]];
+    buds.forEach(b => { flowers += '<circle cx="' + b[0] + '" cy="' + b[1] + '" r="4" fill="' + petal + '"/>'; });
+    return '<div class="hd-branch ' + side + '"><svg viewBox="0 0 320 260">' +
+      '<g stroke="#5b3a29" fill="none" stroke-linecap="round">' +
+      '<path d="M-5 30 C60 40 110 70 150 120 S230 190 300 205" stroke-width="8"/>' +
+      '<path d="M70 48 C85 20 120 10 160 14" stroke-width="4.5"/>' +
+      '<path d="M110 82 C140 60 190 62 230 80" stroke-width="4.5"/>' +
+      '<path d="M150 120 C150 160 130 195 100 230" stroke-width="4.5"/>' +
+      '<path d="M215 168 C235 150 270 150 300 160" stroke-width="4"/>' +
+      "</g>" + flowers + "</svg></div>";
+  }
+
+  // --- Bánh chưng xanh chạy trên nền ---
+  function hniBanhChungHtml(dur, delay, size) {
+    return '<div class="hd-bc" style="width:' + size + "px;animation-duration:" + dur + "s;animation-delay:-" + delay + 's">' +
+      '<svg viewBox="0 0 64 74">' +
+      '<rect class="bc-leg" x="17" y="54" width="8" height="16" rx="4" fill="#14532d"/>' +
+      '<rect class="bc-leg b" x="39" y="54" width="8" height="16" rx="4" fill="#14532d"/>' +
+      '<rect x="5" y="6" width="54" height="50" rx="10" fill="#2f8f3a"/>' +
+      '<rect x="9" y="10" width="46" height="42" rx="8" fill="#3fae4d"/>' +
+      '<path d="M22 6 V56 M42 6 V56 M5 22 H59 M5 40 H59" stroke="#e9dca0" stroke-width="2.4" fill="none"/>' +
+      '<circle cx="25" cy="31" r="3.4" fill="#fff"/><circle cx="39" cy="31" r="3.4" fill="#fff"/>' +
+      '<circle cx="26" cy="31.5" r="1.7" fill="#1f2937"/><circle cx="40" cy="31.5" r="1.7" fill="#1f2937"/>' +
+      '<path d="M26 40 Q32 46 38 40" stroke="#14532d" stroke-width="2.2" fill="none" stroke-linecap="round"/>' +
+      "</svg></div>";
+  }
+
+  // --- Quảng trường Ba Đình 2/9 ---
+  function hniCrowdSvg() {
+    let s = "";
+    const shades = ["#2a2018", "#35281d", "#43342a", "#52402f"];
+    for (let r = 0; r < 4; r++) {
+      const y = 262 + r * 16, sc = 0.9 + r * 0.14;
+      for (let x = -10 + (r % 2) * 9; x < 1215; x += 17 * sc) {
+        const jx = x + hniRand(-3, 3), shirt = Math.random() < 0.2 ? "#e8e0cc" : shades[r];
+        s += '<g transform="translate(' + jx.toFixed(1) + " " + y + ") scale(" + sc.toFixed(2) + ')">' +
+          '<path d="M-10 8 Q-10 -8 0 -8 Q10 -8 10 8 Z" fill="' + shirt + '"/>' +
+          '<circle cx="0" cy="-14" r="6.5" fill="' + (r < 2 ? "#4a3626" : "#6b4a33") + '"/>';
+        if (Math.random() < 0.22) s += '<polygon points="-10,-15 0,-27 10,-15" fill="#d9c27a"/>';
+        if (Math.random() < 0.12) s += '<path d="M8 -4 L12 -34" stroke="#d1d5db" stroke-width="1.4"/><rect x="12" y="-34" width="12" height="8" fill="#da251d"/><circle cx="18" cy="-30" r="2" fill="#ffe600"/>';
+        s += "</g>";
+      }
+    }
+    return s;
+  }
+  function hniBadinhHtml() {
+    const planks = (function () { let p = ""; for (let i = 0; i < 6; i++) p += '<path d="M470 ' + (203 + i * 8) + ' H730" stroke="rgba(0,0,0,.25)" stroke-width="1"/>'; return p; })();
+    const img = HNI_SEP2_IMAGE_URL
+      ? '<image href="' + HNI_SEP2_IMAGE_URL.replace(/"/g, "") + '" x="560" y="146" width="80" height="80" preserveAspectRatio="xMidYMid meet"/>' : "";
+    const svg =
+      '<svg viewBox="0 0 1200 330" preserveAspectRatio="xMidYMax slice">' +
+      '<rect x="0" y="248" width="1200" height="90" fill="rgba(110,82,56,.55)"/>' +
+      '<polygon points="474,98 600,60 726,98" fill="#8b1a1a"/><rect x="474" y="96" width="252" height="8" fill="#facc15"/>' +
+      '<rect x="500" y="104" width="200" height="92" fill="#c8102e"/>' +
+      '<rect x="500" y="104" width="200" height="92" fill="none" stroke="#facc15" stroke-width="3"/>' +
+      '<polygon points="' + hniStarPts(600, 140, 30) + '" fill="#ffe600"/>' +
+      '<text x="600" y="188" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="14" fill="#ffe15a" letter-spacing="2">ĐỘC LẬP · TỰ DO</text>' +
+      '<path d="M492 196 H708 V204 H492Z" fill="#5b3416"/>' +
+      '<rect x="470" y="200" width="260" height="52" fill="#8b5a2b"/>' + planks +
+      '<path d="M452 252 H748 V260 H452Z M440 260 H760 V268 H440Z" fill="#6b4423"/>' +
+      '<polygon points="582,214 618,214 624,252 576,252" fill="#5b3416"/>' +
+      '<path d="M600 212 V196" stroke="#cbd5e1" stroke-width="2.4"/><ellipse cx="600" cy="194" rx="4" ry="5" fill="#475569"/>' +
+      img + hniCrowdSvg() + "</svg>";
+    let fw = "";
+    const bursts = [[16, 20, "#ffd43b"], [80, 16, "#ff5a5a"], [50, 10, "#ffffff"], [30, 34, "#ff9f1c"], [67, 30, "#ffe600"], [90, 36, "#ff5a5a"]];
+    bursts.forEach(function (b, bi) {
+      let sp = "";
+      for (let k = 0; k < 16; k++) {
+        sp += '<i style="--a:' + (k * 22.5) + "deg;--d:" + (60 + (k % 2) * 16) + "px;--c:" + b[2] + ";animation-delay:" + (bi * 0.75).toFixed(2) + 's"></i>';
+      }
+      fw += '<div class="hd-fw" style="left:' + b[0] + "%;top:" + b[1] + '%">' + sp + "</div>";
+    });
+    return '<div class="hd-glow"></div>' + fw + '<div class="hd-badinh">' + svg + "</div>" +
+      hniFlagHtml("left:3vw;bottom:34vh", "min(150px,16vw)", 18, false) +
+      hniFlagHtml("right:3vw;bottom:34vh", "min(150px,16vw)", 18, true) +
+      hniFlagHtml("left:24vw;bottom:30vh", "min(110px,12vw)", 14, false) +
+      hniFlagHtml("right:24vw;bottom:30vh", "min(110px,12vw)", 14, true);
+  }
+
+  const HNI_HOLIDAY_SCENES = {
+    noel: {
+      front: function () { return hniSantaHtml(); }
+    },
+    tet: {
+      back: function () { return hniBranchHtml("is-left", "#ff9db8", "#e11d63") + hniBranchHtml("is-right", "#ffd21f", "#d97706"); },
+      front: function () { return hniBanhChungHtml(17, 0, 54) + hniBanhChungHtml(23, 9, 46) + hniBanhChungHtml(29, 18, 60); }
+    },
+    apr30: {
+      back: function () {
+        return hniFlagHtml("left:2vw;top:13vh", "min(300px,30vw)", 28, false) +
+          hniFlagHtml("right:2vw;top:13vh", "min(300px,30vw)", 28, true) +
+          hniFlagHtml("left:44vw;bottom:2vh", "min(170px,18vw)", 20, false);
+      },
+      front: function () { return hniFlagHtml("right:10px;bottom:10px", "min(110px,12vw)", 14, true); }
+    },
+    sep2: {
+      back: function () { return hniBadinhHtml(); }
+    }
+  };
+
+  let hniHolidayKey = "";
+  function hniUpdateHolidayScene(theme) {
+    try {
+      const id = hniFxEnabled && theme && theme.id && HNI_HOLIDAY_SCENES[theme.id] ? theme.id : "";
+      if (id === hniHolidayKey) return;
+      hniHolidayKey = id;
+      let back = document.getElementById("hniHolidayBack");
+      let front = document.getElementById("hniHolidayFront");
+      if (!back) {
+        back = document.createElement("div");
+        back.id = "hniHolidayBack";
+        back.setAttribute("aria-hidden", "true");
+        document.body.insertBefore(back, document.body.firstChild);
+        front = document.createElement("div");
+        front.id = "hniHolidayFront";
+        front.setAttribute("aria-hidden", "true");
+        document.body.appendChild(front);
+      }
+      const sc = id ? HNI_HOLIDAY_SCENES[id] : null;
+      back.innerHTML = sc && sc.back ? sc.back() : "";
+      front.innerHTML = sc && sc.front ? sc.front() : "";
+    } catch (e) {}
+  }
+
+  // Xem thử giao diện lễ bất kỳ: thêm ?holiday=noel | tet | apr30 | sep2 vào địa chỉ trang
+  function hniPreviewTheme() {
+    try {
+      const id = new URLSearchParams(location.search).get("holiday");
+      if (id && HOLIDAY_THEMES[id]) return Object.assign({ id: id, text: "👀 Xem thử giao diện lễ: " + id }, HOLIDAY_THEMES[id]);
+    } catch (e) {}
+    return null;
+  }
 
   // Mở trang: dùng ngay thời tiết lần trước để không bị nháy nền, sau đó cập nhật theo dữ liệu mới
   (function applyCachedWeatherBackground() {
