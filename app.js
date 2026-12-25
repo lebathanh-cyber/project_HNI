@@ -769,7 +769,7 @@
     // Bộ đệm /api/data chỉ có tháng hiện tại, tháng khác gọi thẳng Apps Script
     const request = isCurrent
       ? fetchFast("getShiftMonth", forceRefresh, onData)
-      : callBackendApi("getShiftMonth", { month, year, forceRefresh: forceRefresh ? "1" : "0" }, 45000).then(onData);
+      : callBackendApi("getShiftMonth", { month, year, forceRefresh: forceRefresh ? "1" : "0" }, 150000).then(onData);
     request.catch(err => {
       monthErrors[key] = err && err.message ? err.message : String(err);
       if (selected) renderShiftTable(latestDashboardData);
