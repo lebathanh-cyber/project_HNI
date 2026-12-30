@@ -969,7 +969,7 @@
       "Lịch trực ngày " + (data.dateLabel || "") +
       " (" + (data.sheetTabUsed || "") + ")" +
       " • KPI " + (data.kpiSourceSheet || "") +
-      " • Tự động cập nhật 5p";
+      " • Tự động cập nhật 10p";
 
     document.getElementById("lastSyncText").textContent =
       "Cập nhật lúc: " + (data.loadedAt || "");
@@ -1642,8 +1642,8 @@
 
   document.getElementById("refreshBtn").addEventListener("click", () => loadData(true));
 
-  // Luôn tự đồng bộ 5 phút 1 lần
-  autoTimer = setInterval(() => loadData(false), 5 * 60 * 1000);
+  // Luôn tự đồng bộ 10 phút 1 lần
+  autoTimer = setInterval(() => loadData(false), 10 * 60 * 1000);
 
   runFilterTool();
   runDedupTool();
