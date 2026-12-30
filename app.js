@@ -438,10 +438,12 @@
     const out = [];
     const seen = new Set();
     const source = kpiPeriodData || data;
-    ((source && source.kpiSections) || []).forEach(sec => {
+    ((source && source.kpiSections) || []).slice()
+      .sort((a, b) => Number(/^team/i.test(b.teamName || "")) - Number(/^team/i.test(a.teamName || "")))
+      .forEach(sec => {
       const hs = (sec.headers || []).map(normalizeFold);
       const msIdx = hs.findIndex(h => h.includes("ma so") || h === "ms");
-      const nameIdx = hs.findIndex(h => h.includes("nhan su") || h.includes("ho ten"));
+      const nameIdx = hs.findIndex(h => h.includes("nhan su") || h.includes("nhan vien") || h.includes("ho ten"));
       const slcvIdx = hs.findIndex(h => h.includes("ty le slcv"));
       const slkhIdx = hs.findIndex(h => h.includes("ty le slkh"));
       const totalIdx = hs.findIndex(h => h.includes("tong kpi"));
@@ -465,8 +467,9 @@
     const el = document.getElementById("block1Container");
     if (!el) return;
     const shown = kpiPeriodData ? kpiPeriodData.extraOverview : ov;
-    const items = activeTeam === "TD"
-      ? ((shown && shown.memberChart) || [])
+    const ready = (shown && shown.memberChart) || [];
+    const items = activeTeam === "TD" && ready.length
+      ? ready
       : buildTeamMemberChart(latestDashboardData);
     el.innerHTML = renderBarChartSvg(
       items,
@@ -999,6 +1002,7 @@
     const view = kpiPeriodData || latestDashboardData;
     if (!view) return;
     window.hniKpiSections = view.kpiSections || [];
+    window.hniKpiPeriodSel = kpiPeriodData ? { month: kpiPeriodData.month, year: kpiPeriodData.year } : null;
     renderVtoAmBlocks(view.extraOverview);
     applyStaffQuickFilter(view);
     window.dispatchEvent(new Event("hni:kpi-data"));
@@ -4189,7 +4193,53 @@
     }
   }
 
+  // Lỗi QC của tháng đang chọn ở bộ lọc KPI (cột QC bên lịch làm vẫn là tháng hiện tại)
+  const periodQcCache = {};
+
+  function getPeriodQc(period) {
+    const key = period.month + "_" + period.year;
+    let entry = periodQcCache[key];
+    if (entry && Date.now() - entry.at < 10 * 60 * 1000) return entry;
+
+    entry = periodQcCache[key] = { at: Date.now(), state: entry ? entry.state : "loading", items: entry ? entry.items : [] };
+    const cbName = "__csqd_p_" + Date.now() + "_" + key;
+    const url = new URL(QC_ERRORS_WEB_APP_URL);
+    url.searchParams.set("action", "getQcSummary");
+    url.searchParams.set("month", String(period.month));
+    url.searchParams.set("year", String(period.year));
+    url.searchParams.set("callback", cbName);
+
+    const script = document.createElement("script");
+    const done = res => {
+      clearTimeout(timer);
+      script.remove();
+      delete window[cbName];
+      const rows = res && res.qcErrorRowsByMonth && res.qcErrorRowsByMonth.items;
+      if (Array.isArray(rows)) {
+        entry.items = rows;
+        entry.state = "ok";
+      } else if (entry.state !== "ok") {
+        entry.state = "error";
+      }
+      renderQualityTable(latestQcItems, latestMonth);
+    };
+    const timer = setTimeout(done, 45000);
+    window[cbName] = done;
+    script.onerror = () => done(null);
+    script.src = url.toString();
+    document.head.appendChild(script);
+    return entry;
+  }
+
   function renderQualityTable(items, monthNum) {
+    const period = window.hniKpiPeriodSel;
+    let state = qcState;
+    if (period) {
+      const entry = getPeriodQc(period);
+      items = entry.items;
+      monthNum = period.month;
+      state = entry.state;
+    }
     const box = ensureCsQualityBox();
     if (!box) return;
 
@@ -4207,9 +4257,9 @@
 
     if (!tbody) return;
 
-    if (qcState !== "ok") {
+    if (state !== "ok") {
       if (metaEl) metaEl.textContent = `Tháng ${monthNum || latestMonth}`;
-      const msg = qcState === "error" ? "Không tải được dữ liệu QC. Vui lòng kiểm tra quyền truy cập Web App." : "Đang tải dữ liệu lỗi QC theo tháng...";
+      const msg = state === "error" ? "Không tải được dữ liệu QC. Vui lòng kiểm tra quyền truy cập Web App." : "Đang tải dữ liệu lỗi QC theo tháng...";
       tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#64748b;padding:14px;">${msg}</td></tr>`;
       return;
     }
