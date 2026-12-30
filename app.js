@@ -437,7 +437,8 @@
     const msSet = new Set(getTeamRows(data).map(r => String(r.ms).trim()));
     const out = [];
     const seen = new Set();
-    ((data && data.kpiSections) || []).forEach(sec => {
+    const source = kpiPeriodData || data;
+    ((source && source.kpiSections) || []).forEach(sec => {
       const hs = (sec.headers || []).map(normalizeFold);
       const msIdx = hs.findIndex(h => h.includes("ma so") || h === "ms");
       const nameIdx = hs.findIndex(h => h.includes("nhan su") || h.includes("ho ten"));
@@ -463,8 +464,9 @@
   function renderMemberChartBlock(ov) {
     const el = document.getElementById("block1Container");
     if (!el) return;
+    const shown = kpiPeriodData ? kpiPeriodData.extraOverview : ov;
     const items = activeTeam === "TD"
-      ? ((ov && ov.memberChart) || [])
+      ? ((shown && shown.memberChart) || [])
       : buildTeamMemberChart(latestDashboardData);
     el.innerHTML = renderBarChartSvg(
       items,
@@ -528,7 +530,7 @@
   [300, 1200, 2500].forEach(t => setTimeout(mountTeamTabs, t));
 
   function renderVtoAmBlocks(overview) {
-    const ov = overview || {};
+    const ov = (kpiPeriodData ? kpiPeriodData.extraOverview : overview) || {};
     const b2Title = "2. " + (ov.title || "So sánh Team 3 miền");
     document.getElementById("block2Title").textContent = b2Title;
     const b2ZoomBtn = document.querySelector('[data-zoom-target="block2Container"]');
@@ -853,6 +855,7 @@
   }
 
   function applyStaffQuickFilter(data) {
+    data = kpiPeriodData || data;
     if (!data) return;
     const qRaw = staffQuickSearchInput ? staffQuickSearchInput.value : "";
     const qFold = normalizeFold(qRaw);
@@ -862,7 +865,7 @@
     const kpiContainer = document.getElementById("kpiSectionsContainer");
 
     if (!sections.length) {
-      kpiContainer.innerHTML = '<div style="text-align:center;color:#64748b;padding:18px;">Chưa có bảng KPI nào hiển thị cho tháng hiện tại.</div>';
+      kpiContainer.innerHTML = '<div style="text-align:center;color:#64748b;padding:18px;">' + escapeHtml(data.message || "Chưa có bảng KPI nào hiển thị cho tháng hiện tại.") + '</div>';
       return;
     }
 
@@ -949,7 +952,18 @@
     }
 
     latestDashboardData = data;
-    window.hniKpiSections = Array.isArray(data.kpiSections) ? data.kpiSections : [];
+    window.hniKpiSections = (kpiPeriodData || data).kpiSections || [];
+    // Đang xem tháng hiện tại thì ô chọn đi theo ngày của dữ liệu (kể cả khi qua tháng mới)
+    const parts = String(data.dateLabel || "").split("/");
+    const monthSelect = document.getElementById("kpiMonthSelect");
+    const yearSelect = document.getElementById("kpiYearSelect");
+    if (!kpiPeriodData && parts.length === 3 && monthSelect && yearSelect) {
+      if (!Array.from(yearSelect.options).some(o => o.value === parts[2])) {
+        yearSelect.add(new Option("Năm " + parts[2], parts[2]), 0);
+      }
+      monthSelect.value = String(Number(parts[1]));
+      yearSelect.value = parts[2];
+    }
 
     document.getElementById("metaSubtitle").textContent =
       "Lịch trực ngày " + (data.dateLabel || "") +
@@ -975,6 +989,55 @@
   }
 
   let loadRequestId = 0;
+
+  // --- Bộ lọc KPI theo tháng/năm (kpiPeriodData = null nghĩa là tháng hiện tại) ---
+  let kpiPeriodData = null;
+  let kpiPeriodRequestId = 0;
+
+  function showKpiPeriod() {
+    const view = kpiPeriodData || latestDashboardData;
+    if (!view) return;
+    window.hniKpiSections = view.kpiSections || [];
+    renderVtoAmBlocks(view.extraOverview);
+    applyStaffQuickFilter(view);
+    window.dispatchEvent(new Event("hni:kpi-data"));
+  }
+
+  function loadKpiPeriod(month, year) {
+    const requestId = ++kpiPeriodRequestId;
+    const now = new Date();
+    if (month === now.getMonth() + 1 && year === now.getFullYear()) {
+      kpiPeriodData = null;
+      showKpiPeriod();
+      return;
+    }
+    const label = "tháng " + month + "/" + year;
+    const show = (res, message) => {
+      kpiPeriodData = {
+        month: month,
+        year: year,
+        kpiSections: (res && res.kpiSections) || [],
+        extraOverview: (res && res.extraOverview) || {},
+        message: message
+      };
+      showKpiPeriod();
+    };
+    show(null, "Đang tải KPI " + label + "...");
+    callBackendApi("getKpiMonth", { month: month, year: year }, 90000)
+      .then(res => {
+        if (requestId !== kpiPeriodRequestId) return;
+        if (!res || res.__error || !Array.isArray(res.kpiSections)) {
+          throw new Error((res && res.__error) || "Dữ liệu trả về không hợp lệ.");
+        }
+        show(res, "Không có bảng KPI " + label + ".");
+      })
+      .catch(err => {
+        if (requestId !== kpiPeriodRequestId) return;
+        show(null, "Không tải được KPI " + label + ": " + (err && err.message ? err.message : err));
+      });
+  }
+
+  document.addEventListener("kpi-period-change", e => loadKpiPeriod(e.detail.month, e.detail.year));
 
   function loadData(forceRefresh) {
     loadMonthShifts(forceRefresh);
@@ -3324,7 +3387,8 @@
   let isApplyingDom = false;
 
   function getCurrentMonthTag() {
-    return "T" + (new Date().getMonth() + 1);
+    const picked = document.getElementById("kpiMonthSelect");
+    return "T" + (picked && picked.value ? picked.value : new Date().getMonth() + 1);
   }
 
   function injectQuickBarStyles() {
@@ -3772,6 +3836,11 @@
       }
 
       setupTwoRowHeader(headerRow, kpiTitle, bar);
+
+      if (!items.length) {
+        bar.innerHTML = "";
+        lastRenderSignature = "";
+      }
 
       if (items.length > 0 && (signature !== lastRenderSignature || bar.children.length !== items.length)) {
         lastRenderSignature = signature;
