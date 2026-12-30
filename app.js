@@ -962,7 +962,7 @@
     const yearSelect = document.getElementById("kpiYearSelect");
     if (!kpiPeriodData && parts.length === 3 && monthSelect && yearSelect) {
       if (!Array.from(yearSelect.options).some(o => o.value === parts[2])) {
-        yearSelect.add(new Option("Năm " + parts[2], parts[2]), 0);
+        yearSelect.add(new Option("Năm " + parts[2], parts[2]));
       }
       monthSelect.value = String(Number(parts[1]));
       yearSelect.value = parts[2];
