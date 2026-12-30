@@ -417,7 +417,7 @@
       var y = document.getElementById('kpiYearSelect');
       var now = new Date();
       for (var i = 1; i <= 12; i++) m.add(new Option('Tháng ' + i, i));
-      for (var n = now.getFullYear(); n >= 2025; n--) y.add(new Option('Năm ' + n, n));
+      for (var n = 2026; n <= Math.max(2027, now.getFullYear()); n++) y.add(new Option('Năm ' + n, n));
       m.value = now.getMonth() + 1;
       y.value = now.getFullYear();
       function update() {
