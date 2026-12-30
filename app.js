@@ -969,7 +969,7 @@
       "Lịch trực ngày " + (data.dateLabel || "") +
       " (" + (data.sheetTabUsed || "") + ")" +
       " • KPI " + (data.kpiSourceSheet || "") +
-      " • Tự động cập nhật 10p";
+      " • Tự động cập nhật 5p";
 
     document.getElementById("lastSyncText").textContent =
       "Cập nhật lúc: " + (data.loadedAt || "");
@@ -993,6 +993,7 @@
   // --- Bộ lọc KPI theo tháng/năm (kpiPeriodData = null nghĩa là tháng hiện tại) ---
   let kpiPeriodData = null;
   let kpiPeriodRequestId = 0;
+  const kpiPeriodCache = {}; // các tháng đã xem trong phiên này
 
   function showKpiPeriod() {
     const view = kpiPeriodData || latestDashboardData;
@@ -1022,17 +1023,20 @@
       };
       showKpiPeriod();
     };
-    show(null, "Đang tải KPI " + label + "...");
+    const cached = kpiPeriodCache[label];
+    show(cached || null, cached ? "Không có bảng KPI " + label + "." : "Đang tải KPI " + label + "...");
     callBackendApi("getKpiMonth", { month: month, year: year }, 90000)
       .then(res => {
         if (requestId !== kpiPeriodRequestId) return;
         if (!res || res.__error || !Array.isArray(res.kpiSections)) {
           throw new Error((res && res.__error) || "Dữ liệu trả về không hợp lệ.");
         }
+        kpiPeriodCache[label] = res;
         show(res, "Không có bảng KPI " + label + ".");
       })
       .catch(err => {
         if (requestId !== kpiPeriodRequestId) return;
+        if (cached) return; // giữ bản đang hiện
         show(null, "Không tải được KPI " + label + ": " + (err && err.message ? err.message : err));
       });
   }
@@ -1625,21 +1629,14 @@
 
   document.getElementById("refreshBtn").addEventListener("click", () => loadData(true));
 
-  const autoCheck = document.getElementById("autoRefreshCheck");
-  function setupAutoTimer() {
-    if (autoTimer) clearInterval(autoTimer);
-    if (autoCheck.checked) {
-      autoTimer = setInterval(() => loadData(false), 10 * 60 * 1000);
-    }
-  }
-  autoCheck.addEventListener("change", setupAutoTimer);
+  // Luôn tự đồng bộ 5 phút 1 lần
+  autoTimer = setInterval(() => loadData(false), 5 * 60 * 1000);
 
   runFilterTool();
   runDedupTool();
   loadMeta();
   loadData(false);
   setTimeout(showSavedDashboard, 0);
-  setupAutoTimer();
 })();
 
 (function initSheetQuickLinksWidget() {
