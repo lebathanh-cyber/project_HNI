@@ -1043,7 +1043,12 @@
 
   document.addEventListener("kpi-period-change", e => loadKpiPeriod(e.detail.month, e.detail.year));
 
-  function loadData(forceRefresh) {
+  let retryTimer = null;
+
+  // attempt: số lần đã tự thử lại sau khi đồng bộ lỗi
+  function loadData(forceRefresh, attempt) {
+    const tried = attempt || 0;
+    clearTimeout(retryTimer);
     loadMonthShifts(forceRefresh);
     document.getElementById("lastSyncText").textContent = "Đang đồng bộ...";
     const requestId = ++loadRequestId;
@@ -1053,6 +1058,14 @@
         try { localStorage.setItem("hni_dash_v1", JSON.stringify(data)); } catch (e) {}
       })
       .catch(err => {
+        if (requestId !== loadRequestId) return;
+        // Tự thử lại tối đa 2 lần, sau 20 giây và 60 giây
+        const delay = [20000, 60000][tried];
+        if (delay) {
+          document.getElementById("lastSyncText").textContent = "Đang thử đồng bộ lại...";
+          retryTimer = setTimeout(() => loadData(false, tried + 1), delay);
+          return;
+        }
         // Đã có dữ liệu trên màn hình thì giữ nguyên
         if (latestDashboardData) {
           document.getElementById("lastSyncText").textContent = "Lỗi đồng bộ, đang hiện dữ liệu cũ";
