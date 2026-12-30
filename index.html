@@ -165,6 +165,11 @@
                 </div>
               </div>
 
+              <div id="kpiPeriodFilter" role="group" aria-label="Chọn tháng và năm xem KPI" style="display:inline-flex; gap:4px; margin-left:auto; margin-right:8px;">
+                <select id="kpiMonthSelect" aria-label="Tháng" style="padding:4px 6px; border:1px solid #cbd5e1; border-radius:8px; background:#fff; color:#0f172a; font:inherit; font-size:12px;"></select>
+                <select id="kpiYearSelect" aria-label="Năm" style="padding:4px 6px; border:1px solid #cbd5e1; border-radius:8px; background:#fff; color:#0f172a; font:inherit; font-size:12px;"></select>
+              </div>
+
               <div class="kpi-status-filter-group" id="kpiEvalFilterGroup" role="group" aria-label="Lọc trạng thái Đạt và KĐ">
                 <button type="button" class="kpi-filter-btn active" data-eval-filter="ALL">Tất cả</button>
                 <button type="button" class="kpi-filter-btn" data-eval-filter="DAT">Đạt</button>
@@ -407,6 +412,25 @@
     </div>
   </div>
 
+  <script>
+    // Bộ chọn kỳ KPI: lưu kỳ đang chọn và báo cho app.js qua sự kiện "kpi-period-change"
+    (function () {
+      var m = document.getElementById('kpiMonthSelect');
+      var y = document.getElementById('kpiYearSelect');
+      var now = new Date();
+      for (var i = 1; i <= 12; i++) m.add(new Option('Tháng ' + i, i));
+      for (var n = now.getFullYear(); n >= 2025; n--) y.add(new Option('Năm ' + n, n));
+      m.value = now.getMonth() + 1;
+      y.value = now.getFullYear();
+      function update() {
+        window.KPI_PERIOD = { month: Number(m.value), year: Number(y.value) };
+        document.dispatchEvent(new CustomEvent('kpi-period-change', { detail: window.KPI_PERIOD }));
+      }
+      m.addEventListener('change', update);
+      y.addEventListener('change', update);
+      window.KPI_PERIOD = { month: Number(m.value), year: Number(y.value) };
+    })();
+  </script>
   <script src="./app.js"></script>
 </body>
 </html>
