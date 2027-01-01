@@ -800,8 +800,64 @@
     return map;
   }
 
+  // ===== KHUNG TỔNG QUAN: quân số theo kênh và danh sách trực Miss =====
+  function renderOverviewPanel(data) {
+    const pane = document.getElementById("leftPane");
+    if (!pane || !data || !Array.isArray(data.shiftRows)) return;
+    let box = document.getElementById("hniOverview");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "hniOverview";
+      box.className = "card";
+      pane.insertBefore(box, pane.firstChild);
+    }
+
+    const dayShifts = selected ? getDayShifts() : null;
+    const head = '<div class="card-header"><span>Tổng quan ' +
+      (selected ? "ngày " + pad2(selected.day) + "/" + pad2(selected.month) : "hôm nay") + "</span></div>";
+    if (selected && !dayShifts) {
+      box.innerHTML = head + '<div style="padding:10px 14px;font-size:12px;color:#64748b;">Chưa có dữ liệu lịch ngày này.</div>';
+      return;
+    }
+
+    const channels = [["Call", v => /^x$/i.test(v)], ["Chat", v => /^fc/i.test(v)], ["Ticket", v => /^(tk|ticket)$/i.test(v)]];
+    const count = { hcs: [[], [], []], hcc: [[], [], []] };
+    const miss = { "81": [], "82": [], "88": [] };
+    const slotName = { hcs: "hcs", hcc: "hcc", t: "T" };
+
+    data.shiftRows.forEach(r => {
+      const items = (selected ? dayShifts[r.ms] : r.shiftItems) || [];
+      items.forEach(it => {
+        if (!slotName[it.type]) return;
+        const value = String(it.text || "").replace(/^[^:]*:\s*/, "").trim();
+        if (count[it.type]) channels.forEach((c, i) => { if (c[1](value)) count[it.type][i].push(r.name); });
+        if (it.missKat || /miss/i.test(value)) {
+          const line = it.missKat ? "88" : String(r.line);
+          const from = it.missKat && String(r.line) !== "88" ? " (line " + r.line + " trực hộ)" : "";
+          if (miss[line]) miss[line].push(r.name + " – ca " + slotName[it.type] + from);
+        }
+      });
+    });
+
+    const cell = 'style="padding:5px 10px;border-bottom:1px solid #e2e8f0;text-align:center;"';
+    const left = 'style="padding:5px 10px;border-bottom:1px solid #e2e8f0;text-align:left;vertical-align:top;"';
+    let html = head + '<table style="width:100%;border-collapse:collapse;font-size:12px;"><tr><th ' + left + ">Ca</th>" +
+      channels.map(c => "<th " + cell + ">" + c[0] + "</th>").join("") + "</tr>";
+    ["hcs", "hcc"].forEach(slot => {
+      html += "<tr><td " + left + "><b>" + slot + "</b></td>" + count[slot].map(names =>
+        "<td " + cell + ' title="' + escapeHtml(names.join(", ")) + '"><b>' + names.length + "</b></td>").join("") + "</tr>";
+    });
+    html += '</table><div style="padding:8px 10px;font-size:12px;"><b>Trực Miss (hcs, hcc, T)</b>';
+    Object.keys(miss).sort().forEach(line => {
+      html += '<div style="margin-top:4px;"><b>Line ' + line + ":</b> " +
+        (miss[line].length ? miss[line].map(escapeHtml).join("; ") : '<span style="color:#94a3b8;">không có</span>') + "</div>";
+    });
+    box.innerHTML = html + "</div>";
+  }
+
   function renderShiftTable(data) {
     if (!data) return;
+    renderOverviewPanel(data);
     const periodMap = kpiPeriodData ? periodKpiByMs() : null;
     const allShiftRows = getTeamRows(data);
     document.getElementById("shiftCountLabel").textContent = allShiftRows.length + " nhân sự";
